@@ -446,6 +446,53 @@ describe("plugin host APIs", () => {
 	});
 });
 
+describe("plugin-started native sessions", () => {
+	function storage() {
+		const values = new Map<string, string>();
+		return { values, api: { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => { values.set(k, v); }, removeItem: (k: string) => { values.delete(k); } } };
+	}
+	it("creates the record, stages the opening message and resolves the ID without navigating", async () => {
+		let ctx!: PluginFrontendContext;
+		const bodies: unknown[] = [];
+		const f = fixture({ activate(context) { ctx = context; } }, { fetch: async (url, init) => {
+			if (String(url) === "/api/chats") { bodies.push(JSON.parse(String(init?.body))); return Response.json({ id: `chat_${bodies.length}`, title: "t" }); }
+			return Response.json({ plugins: [], directory: "/fixture/plugins" });
+		} });
+		f.manager.reconcile([info()]); await tick();
+		const store = storage(), original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+		Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: store.api });
+		try {
+			assert.equal(await ctx.app.startSession({ prompt: "Begin lesson 3", title: "Unit 1 · Lesson 3" }), "chat_1");
+			assert.equal(await ctx.app.startSession({ prompt: "Examine me", kind: "practice" }), "chat_2");
+			assert.deepEqual(bodies, [{ title: "Unit 1 · Lesson 3" }, { title: "Examine me", kind: "practice" }]);
+			assert.deepEqual(JSON.parse(store.values.get("lh.openingPrompt.chat_1")!), { text: "Begin lesson 3", attempted: false });
+			assert.deepEqual(f.navigations, []);
+			for (const bad of [undefined, {}, { prompt: " " }, { prompt: "x", title: "" }, { prompt: "x", kind: "teach" }]) {
+				await assert.rejects(ctx.app.startSession(bad as never), TypeError);
+			}
+			assert.equal(bodies.length, 2);
+			// Storage failure is reported with the created ID instead of opening an empty session.
+			store.api.setItem = () => { throw new Error("quota"); };
+			await assert.rejects(ctx.app.startSession({ prompt: "third" }), /chat_3 was created, but its opening message could not be staged/);
+		} finally {
+			if (original) Object.defineProperty(globalThis, "sessionStorage", original); else delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+		}
+		f.manager.dispose();
+		await assert.rejects(ctx.app.startSession({ prompt: "late" }), /no longer active/);
+	});
+	it("rejects a failed or malformed creation response", async () => {
+		let ctx!: PluginFrontendContext, mode = "error";
+		const f = fixture({ activate(context) { ctx = context; } }, { fetch: async url => String(url) === "/api/chats"
+			? mode === "error" ? Response.json({ error: "nope" }, { status: 500 }) : Response.json({ id: "../bad" })
+			: Response.json({ plugins: [], directory: "/fixture/plugins" }) });
+		f.manager.reconcile([info()]); await tick();
+		await assert.rejects(ctx.app.startSession({ prompt: "x" }));
+		mode = "malformed";
+		await assert.rejects(ctx.app.startSession({ prompt: "x" }), /could not be created/);
+		f.manager.dispose();
+	});
+});
+
 describe("plugin view and settings mounts", () => {
 	it("settings registration is lazy, mounts have private DOM, and late mount cleanups cannot erase a new view", async () => {
 		const dom = parseHTML("<html><body><div id='host'></div></body></html>");

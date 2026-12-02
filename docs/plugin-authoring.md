@@ -256,16 +256,27 @@ the document, top bar or sidebar. Plugins may still provide their own bounded
 scrollers; content that fits does not create a second host scrollbar. Page-body
 surfaces are separate overlay siblings, not children of the background scroll viewport.
 
-`ctx.app` exposes `pathname()`, `openSession(id)`, `openHome()`, `openView(id)` and
-`openSettings()`; the latter two target this plugin. It exposes no private React context
-or graph-selection internals.
+`ctx.app` exposes `pathname()`, `openSession(id)`, `startSession(options)`, `openHome()`,
+`openView(id)` and `openSettings()`; the latter two target this plugin. It exposes no
+private React context or graph-selection internals.
+
+`await ctx.app.startSession({prompt, title?, kind?})` creates a native teaching (default)
+or practice session and stages `prompt` as its opening learner message, resolving the
+new session ID **without navigating**. Record any plugin-side association for that ID
+first, then call `openSession(id)`: the staged message is sent, as ordinary learner
+text, when this window first opens the session. It is same-window staging, not a durable
+queue or a way to send input to an existing session; model readiness is reported by the
+opened session, not checked here.
 
 ### Actions
 
 Register an action **before** placing it. An action has `id`, `name`, optional trusted
 SVG `icon`, optional declarative `shortcut`, optional `disabled` boolean/context predicate, and `run(context)` (sync or
 async). The host supplies button/tooltip, busy/repeat prevention and error reporting.
-Use `ctx.refreshActions()` when plugin state changes a dynamic predicate.
+Use `ctx.refreshActions()` when plugin state changes a dynamic predicate. Optional
+`hidden` (boolean or the same kind of predicate) removes the action's placed buttons
+where it does not apply, such as a session action meant only for sessions the plugin
+started; it does not gate keyboard shortcuts, so keep `disabled` accurate too.
 
 Placements have independent IDs/unregister handles: `{ id, actionId, location }`.
 `sidebar` shares the core action area; `graph` uses the graph action strip. `top-bar`
@@ -530,7 +541,10 @@ transactional. Write derived feature data to plugin state, never core learning f
 ## Existing agents and content renderers
 
 `registerInstructions({agents, text})` and `registerTools({agents, create(context)})`
-are additive contributions targeting `prober`, `teacher` and/or `practice`. They do not
+are additive contributions targeting `prober`, `teacher` and/or `practice`. `text` is
+static text or a synchronous `text(context)` function of the same frozen `{chatId, agent}`
+turn context; returning `undefined`/blank contributes nothing for that turn, so a plugin
+can scope doctrine to the sessions it owns instead of every conversation. They do not
 replace host prompts, model settings or built-in tools. Each matching turn gets one
 fresh native Pi loadout with frozen `{chatId, agent}`; the host saves calls/results.
 Instruction text composes into the system prompt, not separate transcript messages.

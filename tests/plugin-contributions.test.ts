@@ -54,6 +54,37 @@ function fixture(t: TestContext) {
 }
 const turn = (chatId = "chat-one", agent: PluginToolContext["agent"] = "teacher"): PluginToolContext => ({ chatId, agent });
 
+test("instruction functions are evaluated per turn with the frozen chat/agent context", async t => {
+	const f = fixture(t); f.plugin(); await f.host.initialize();
+	const ctx = await f.context();
+	assert.throws(() => ctx.registerInstructions({ agents: ["teacher"], text: 7 } as never), /nonempty text or a text function/);
+	const seen: PluginToolContext[] = [];
+	const off = ctx.registerInstructions({ agents: ["teacher", "prober"], prefix: "Lesson for", text(context: PluginToolContext) {
+		seen.push(context); assert.equal(Object.isFrozen(context), true);
+		// Preserve the contribution object as the method's receiver.
+		return context.chatId === "bound" ? `${(this as unknown as { prefix: string }).prefix} ${context.chatId} (${context.agent})` : context.chatId === "blank" ? "  " : undefined;
+	} } as never);
+	ctx.registerInstructions({ agents: ["teacher"], text: "Static appendix" });
+	assert.deepEqual(f.host.agentContributions(turn("bound"), []).instructions, ["Lesson for bound (teacher)", "Static appendix"]);
+	assert.deepEqual(f.host.agentContributions(turn("bound", "prober"), []).instructions, ["Lesson for bound (prober)"]);
+	assert.deepEqual(f.host.agentContributions(turn("other"), []).instructions, ["Static appendix"]);
+	assert.deepEqual(f.host.agentContributions(turn("blank"), []).instructions, ["Static appendix"]);
+	assert.deepEqual(f.host.agentContributions(turn("bound", "practice"), []).instructions, []);
+	assert.equal(seen.length, 4);
+	off();
+	assert.deepEqual(f.host.agentContributions(turn("bound"), []).instructions, ["Static appendix"]);
+	// A throwing or non-text function omits the package's whole contribution for that turn only.
+	const bad = ctx.registerInstructions({ agents: ["teacher"], text: () => { throw new Error("brief unavailable"); } });
+	assert.deepEqual(f.host.agentContributions(turn("bound"), []), { instructions: [], tools: [] });
+	assert.match(f.host.list().find(p => p.id === "example")!.error ?? "", /brief unavailable/);
+	bad();
+	const asyncText = ctx.registerInstructions({ agents: ["teacher"], text: (async () => "late") as never });
+	assert.deepEqual(f.host.agentContributions(turn("bound"), []), { instructions: [], tools: [] });
+	asyncText();
+	assert.deepEqual(f.host.agentContributions(turn("bound"), []).instructions, ["Static appendix"]);
+	assert.equal(f.host.list().find(p => p.id === "example")!.error, undefined);
+});
+
 test("registrations copy explicit role targets, unregister idempotently, and stay activation-owned", async t => {
 	const f = fixture(t); f.plugin();
 	await f.host.initialize(); assert.deepEqual(f.host.agentContributions(turn(), []), { instructions: [], tools: [] });

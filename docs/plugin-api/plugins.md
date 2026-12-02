@@ -25,6 +25,7 @@
 - [PluginManifest](#pluginmanifest)
 - [PluginNotification](#pluginnotification)
 - [PluginPageActionContext](#pluginpageactioncontext)
+- [PluginSessionStart](#pluginsessionstart)
 - [PluginSettingsRegistration](#pluginsettingsregistration)
 - [PluginToolContext](#plugintoolcontext)
 - [PluginToolRenderer](#plugintoolrenderer)
@@ -43,6 +44,7 @@ export interface PluginAction {
     icon?: string;
     readonly shortcut?: import("./plugin-shortcuts.ts").PluginActionShortcut;
     disabled?: boolean | ((context: PluginActionContext) => boolean);
+    hidden?: boolean | ((context: PluginActionContext) => boolean);
     run(context: PluginActionContext): void | Promise<void>;
 }
 ```
@@ -56,6 +58,7 @@ export interface PluginAction {
 - [icon](#pluginaction-icon)
 - [shortcut](#pluginaction-shortcut)
 - [disabled](#pluginaction-disabled)
+- [hidden](#pluginaction-hidden)
 - [run](#pluginaction-run)
 
 ### PluginAction id
@@ -90,6 +93,18 @@ readonly shortcut?: import("./plugin-shortcuts.ts").PluginActionShortcut;
 
 ```ts
 disabled?: boolean | ((context: PluginActionContext) => boolean);
+```
+
+### PluginAction hidden
+
+Omit this action's placed buttons where it does not apply, instead of showing
+them disabled: for example a session action that belongs only to sessions
+the plugin itself started. Evaluated like `disabled`; call `refreshActions()`
+when plugin state changes the answer. A throwing predicate hides the button.
+It does not affect keyboard shortcuts; keep `disabled` accurate for those.
+
+```ts
+hidden?: boolean | ((context: PluginActionContext) => boolean);
 ```
 
 ### PluginAction run
@@ -694,6 +709,7 @@ export interface PluginFrontendContext {
     app: {
         pathname(): string;
         openSession(id: string): void;
+        startSession(options: PluginSessionStart): Promise<string>;
         openHome(): void;
         openView(id: string): void;
         openSettings(): void;
@@ -701,7 +717,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSessionStart](plugins.md#pluginsessionstart), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -729,6 +745,7 @@ export interface PluginFrontendContext {
 - [app](#pluginfrontendcontext-app)
 - [app.pathname](#pluginfrontendcontext-apppathname)
 - [app.openSession](#pluginfrontendcontext-appopensession)
+- [app.startSession](#pluginfrontendcontext-appstartsession)
 - [app.openHome](#pluginfrontendcontext-appopenhome)
 - [app.openView](#pluginfrontendcontext-appopenview)
 - [app.openSettings](#pluginfrontendcontext-appopensettings)
@@ -1072,6 +1089,7 @@ Navigation methods are inert after activation expiry and do not await mounts.
 app: {
     pathname(): string;
     openSession(id: string): void;
+    startSession(options: PluginSessionStart): Promise<string>;
     openHome(): void;
     openView(id: string): void;
     openSettings(): void;
@@ -1101,6 +1119,26 @@ openSession(id: string): void;
 | `id` | `string` |
 
 **Returns:** `void`.
+
+### PluginFrontendContext app.startSession
+
+Create a native session and stage its opening learner message; resolves
+the new session ID without navigating. The message is sent, exactly as if
+the learner had typed it, when this window first opens the session with
+`openSession(id)`; another window or a restart leaves it undelivered. Model
+readiness is not checked here: the opened session reports it normally.
+Rejects after activation expiry, on blank input, or if creation or staging
+fails. This is not a way to send input to an existing session.
+
+```ts
+startSession(options: PluginSessionStart): Promise<string>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `options` | `PluginSessionStart` |
+
+**Returns:** `Promise<string>`.
 
 ### PluginFrontendContext app.openHome
 
@@ -1465,11 +1503,11 @@ Agent contributions are additive and apply to explicitly selected agent kinds.
 ```ts
 export interface PluginInstructions {
     agents: PluginAgentKind[];
-    text: string;
+    text: string | ((context: PluginToolContext) => string | undefined);
 }
 ```
 
-**Related types:** [PluginAgentKind](plugins.md#pluginagentkind).
+**Related types:** [PluginAgentKind](plugins.md#pluginagentkind), [PluginToolContext](plugins.md#plugintoolcontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -1484,8 +1522,14 @@ agents: PluginAgentKind[];
 
 ### PluginInstructions text
 
+Static text for every matching turn, or a synchronous per-turn function of the
+frozen chat/agent context. A function returning undefined or blank text
+contributes nothing for that turn; a throw omits this plugin's whole
+contribution for the turn, like a failing tool factory. Keep the result stable
+within one conversation: it becomes part of that turn's system prompt.
+
 ```ts
-text: string;
+text: string | ((context: PluginToolContext) => string | undefined);
 ```
 
 ## PluginLearningData
@@ -1796,6 +1840,50 @@ viewId: string;
 
 ```ts
 pathname: string;
+```
+
+## PluginSessionStart
+
+Public SDK type, exported as `PluginSessionStart`. Import with `import type`; the SDK has no runtime exports.
+
+A new native session requested by a plugin frontend.
+
+```ts
+export interface PluginSessionStart {
+    prompt: string;
+    title?: string;
+    kind?: "teaching" | "practice";
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [prompt](#pluginsessionstart-prompt)
+- [title](#pluginsessionstart-title)
+- [kind](#pluginsessionstart-kind)
+
+### PluginSessionStart prompt
+
+Opening learner message. Nonblank; shown in the transcript as learner text.
+
+```ts
+prompt: string;
+```
+
+### PluginSessionStart title
+
+Sidebar title; the host truncates it. Defaults to the prompt.
+
+```ts
+title?: string;
+```
+
+### PluginSessionStart kind
+
+`teaching` (default) starts with the prober; `practice` uses the practice agent.
+
+```ts
+kind?: "teaching" | "practice";
 ```
 
 ## PluginSettingsRegistration

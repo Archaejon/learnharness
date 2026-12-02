@@ -114,14 +114,19 @@ export interface PluginInference {
 	complete(request: PluginInferenceRequest): Promise<AssistantMessage>;
 }
 export type PluginAgentKind = "prober" | "teacher" | "practice";
-/** Agent contributions are additive and apply to explicitly selected agent kinds. */
-export interface PluginInstructions {
-	agents: PluginAgentKind[];
-	text: string;
-}
 export interface PluginToolContext {
 	readonly chatId: string;
 	readonly agent: PluginAgentKind;
+}
+/** Agent contributions are additive and apply to explicitly selected agent kinds. */
+export interface PluginInstructions {
+	agents: PluginAgentKind[];
+	/** Static text for every matching turn, or a synchronous per-turn function of the
+	 * frozen chat/agent context. A function returning undefined or blank text
+	 * contributes nothing for that turn; a throw omits this plugin's whole
+	 * contribution for the turn, like a failing tool factory. Keep the result stable
+	 * within one conversation: it becomes part of that turn's system prompt. */
+	text: string | ((context: PluginToolContext) => string | undefined);
 }
 /** A fresh native Pi loadout per conversation turn; no private app imports. */
 export interface PluginTools {
@@ -224,6 +229,12 @@ export interface PluginAction {
 	/** Opt in without creating chrome. Scope/default are captured at registration. */
 	readonly shortcut?: import("./plugin-shortcuts.ts").PluginActionShortcut;
 	disabled?: boolean | ((context: PluginActionContext) => boolean);
+	/** Omit this action's placed buttons where it does not apply, instead of showing
+	 * them disabled: for example a session action that belongs only to sessions
+	 * the plugin itself started. Evaluated like `disabled`; call `refreshActions()`
+	 * when plugin state changes the answer. A throwing predicate hides the button.
+	 * It does not affect keyboard shortcuts; keep `disabled` accurate for those. */
+	hidden?: boolean | ((context: PluginActionContext) => boolean);
 	/** Execute for the actual invocation placement/page. The host prevents repeat
 	 * invocation while busy and reports thrown/rejected errors. Session view data
 	 * is captured once before invocation and remains detached across awaits. */
@@ -357,6 +368,14 @@ export interface PluginFrontendContext {
 		pathname(): string;
 		/** Navigate to a native session by ID; does not create or run a session. */
 		openSession(id: string): void;
+		/** Create a native session and stage its opening learner message; resolves
+		 * the new session ID without navigating. The message is sent, exactly as if
+		 * the learner had typed it, when this window first opens the session with
+		 * `openSession(id)`; another window or a restart leaves it undelivered. Model
+		 * readiness is not checked here: the opened session reports it normally.
+		 * Rejects after activation expiry, on blank input, or if creation or staging
+		 * fails. This is not a way to send input to an existing session. */
+		startSession(options: PluginSessionStart): Promise<string>;
 		/** Navigate to the host home page. */
 		openHome(): void;
 		/** Navigate to this plugin's registered view ID, not another plugin's view. */
@@ -364,6 +383,15 @@ export interface PluginFrontendContext {
 		/** Open this plugin's dedicated Settings page, not package management. */
 		openSettings(): void;
 	};
+}
+/** A new native session requested by a plugin frontend. */
+export interface PluginSessionStart {
+	/** Opening learner message. Nonblank; shown in the transcript as learner text. */
+	prompt: string;
+	/** Sidebar title; the host truncates it. Defaults to the prompt. */
+	title?: string;
+	/** `teaching` (default) starts with the prober; `practice` uses the practice agent. */
+	kind?: "teaching" | "practice";
 }
 export interface PluginFrontendModule {
 	/** Initialize window-scoped registrations/resources; optionally return cleanup.

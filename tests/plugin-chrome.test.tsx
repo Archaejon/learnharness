@@ -35,6 +35,22 @@ describe("explicit plugin chrome", () => {
 		assert.equal(placedPluginActions([first], sidebar).length, 0);
 	});
 
+	it("a hidden action places no button; the predicate sees the invocation context and fails closed", () => {
+		const p = plugin();
+		p.placements = [{ id: "bar", actionId: "run", location: "top-bar", sessions: ["teaching"] }, { id: "side", actionId: "run", location: "sidebar" }];
+		const seen: string[] = [];
+		p.actions = [{ id: "run", name: "Run", run() {}, hidden: context => { seen.push(context.placement); return context.surface === "session" && context.sessionId !== "session-1"; } }];
+		assert.deepEqual(placedPluginActions([p], session).map(item => item.key), ["fixture/bar"]);
+		assert.deepEqual(placedPluginActions([p], sidebar).map(item => item.key), ["fixture/side"]);
+		assert.deepEqual(seen, ["top-bar", "sidebar"]);
+		p.actions = [{ id: "run", name: "Run", run() {}, hidden: true }];
+		assert.deepEqual(placedPluginActions([p], session), []);
+		p.actions = [{ id: "run", name: "Run", run() {}, hidden: () => { throw new Error("broken"); } }];
+		assert.deepEqual(placedPluginActions([p], session), []);
+		p.actions = [{ id: "run", name: "Run", run() {}, hidden: false }];
+		assert.equal(placedPluginActions([p], session).length, 1);
+	});
+
 	it("top-bar sessions/views opt in independently and views cannot target another plugin", () => {
 		const p = plugin();
 		p.placements = [{ id: "unspecified", actionId: "run", location: "top-bar" }];

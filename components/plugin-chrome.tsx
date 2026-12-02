@@ -29,9 +29,15 @@ export function placedPluginActions(plugins: readonly FrontendPlugin[], context:
 				if (context.surface === "plugin-view" && (context.pluginId !== plugin.info.id || !placement.views?.includes(context.viewId))) return [];
 			}
 			const action = plugin.actions.find(item => item.id === placement.actionId);
+			if (action && pluginActionHidden(action, context)) return [];
 			return action ? [{ key: `${plugin.info.id}/${placement.id}`, pluginId: plugin.info.id, action, busy: plugin.actionBusy.includes(action.id) }] : [];
 		});
 	});
+}
+
+export function pluginActionHidden(action: PluginAction, context: PluginActionContext): boolean {
+	try { return typeof action.hidden === "function" ? action.hidden(context) : action.hidden === true; }
+	catch { return true; }
 }
 
 export function pluginActionDisabled(action: PluginAction, context: PluginActionContext): boolean {

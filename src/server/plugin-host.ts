@@ -51,7 +51,7 @@ export interface PluginHostDependencies {
 	/** Startup installation/recovery failures, including failures before a package directory exists. */
 	installationErrors?: Record<string, string>;
 }
-interface Instructions { agents: Set<PluginAgentKind>; text: string }
+interface Instructions { agents: Set<PluginAgentKind>; text: PluginInstructions["text"] }
 interface Tools { agents: Set<PluginAgentKind>; create: PluginTools["create"] }
 type QuestionDefinition = NativePluginQuestionDefinition;
 /** Frozen per-turn provenance, admitted atomically with ordinary package contributions. */
@@ -251,7 +251,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					registerInstructions(contribution: PluginInstructions) {
 						requireLive();
 						const agents = targets(contribution?.agents);
-						if (typeof contribution.text !== "string" || !contribution.text.trim()) throw new Error("Plugin instructions must contain nonempty text");
+						if (typeof contribution.text === "function") {
+							const registered = { agents, text: contribution.text.bind(contribution) };
+							activation.instructions.add(registered);
+							return () => { activation.instructions.delete(registered); };
+						}
+						if (typeof contribution.text !== "string" || !contribution.text.trim()) throw new Error("Plugin instructions must contain nonempty text or a text function");
 						const registered = { agents, text: contribution.text };
 						activation.instructions.add(registered);
 						return () => { activation.instructions.delete(registered); };
@@ -416,7 +421,18 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		});
 		for (const { pkg, activation, instructions, factories, questions, problems } of contributions) {
 			try {
-				const texts = instructions.filter(item => item.agents.has(turn.agent)).map(item => item.text);
+				const texts: string[] = [];
+				for (const item of instructions.filter(item => item.agents.has(turn.agent))) {
+					if (typeof item.text === "string") { texts.push(item.text); continue; }
+					if (!live(pkg, activation)) break;
+					const text: unknown = item.text(turn);
+					if (text === undefined) continue;
+					if (typeof text !== "string") {
+						if (text && typeof (text as { then?: unknown }).then === "function") void Promise.resolve(text).catch(() => {});
+						throw new Error("Plugin instruction function must synchronously return text or undefined");
+					}
+					if (text.trim()) texts.push(text);
+				}
 				const tools: AgentTool<any>[] = [];
 				const packageNames = new Set<string>();
 				for (const factory of factories.filter(item => item.agents.has(turn.agent))) {

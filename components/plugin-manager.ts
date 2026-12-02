@@ -6,6 +6,7 @@ import type {
 
 import { preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
 import { orderSubmissionInterceptors, type SubmissionInterceptorRegistration } from "./plugin-submission-runner.ts";
+import { stashOpeningPrompt } from "./opening-prompt.ts";
 
 export type PluginMount = (container: HTMLElement, signal: AbortSignal) => ReturnType<PluginView["mount"]>;
 export interface PluginRendererRegistration<T> {
@@ -282,6 +283,7 @@ export class PluginFrontendManager {
 				const action = item as PluginAction;
 				if (action.icon !== undefined && typeof action.icon !== "string") throw new Error("Plugin action icon must be SVG markup");
 				if (action.disabled !== undefined && typeof action.disabled !== "boolean" && typeof action.disabled !== "function") throw new Error("Plugin action disabled must be boolean or a predicate");
+				if (action.hidden !== undefined && typeof action.hidden !== "boolean" && typeof action.hidden !== "function") throw new Error("Plugin action hidden must be boolean or a predicate");
 			}
 			if (map.has(item.id)) throw new Error(`Duplicate plugin registration: ${item.id}`);
 			if (callback === "run" && (item as PluginAction).shortcut !== undefined) life.shortcuts.set(item.id, preparePluginShortcut((item as PluginAction).shortcut));
@@ -466,6 +468,23 @@ export class PluginFrontendManager {
 				pathname: () => this.host.pathname(),
 				openHome: () => { if (this.current(life)) this.host.navigate("/"); },
 				openSession: id => { if (this.current(life)) this.host.navigate(`/chat/${encodeURIComponent(id)}`); },
+				startSession: async options => {
+					const requireCurrent = () => { if (!this.current(life)) throw new Error("Plugin is no longer active"); };
+					requireCurrent();
+					if (!options || typeof options !== "object" || typeof options.prompt !== "string" || !options.prompt.trim()) throw new TypeError("A new session requires a nonblank opening prompt");
+					if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) throw new TypeError("A session title must be nonblank text");
+					if (options.kind !== undefined && options.kind !== "teaching" && options.kind !== "practice") throw new TypeError("Session kind must be teaching or practice");
+					const created = await this.json("/api/chats", {
+						method: "POST", headers: { "content-type": "application/json" },
+						body: JSON.stringify({ title: options.title ?? options.prompt, ...(options.kind === "practice" ? { kind: "practice" } : {}) }),
+						signal: life.controller.signal,
+					}) as { id?: unknown };
+					if (typeof created.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(created.id)) throw new Error("The session could not be created");
+					// The record exists either way; without the stash the learner would
+					// open an empty session, so report the failure with its ID.
+					if (!stashOpeningPrompt(created.id, options.prompt)) throw new Error(`Session ${created.id} was created, but its opening message could not be staged`);
+					return created.id;
+				},
 				openView: id => { if (this.current(life)) this.host.navigate(pluginViewPath(info.id, id)); },
 				openSettings: () => { if (this.current(life)) this.host.openSettings?.(info.id); },
 			},
