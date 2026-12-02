@@ -1853,6 +1853,7 @@ export interface PluginSessionStart {
     prompt: string;
     title?: string;
     kind?: "teaching" | "practice";
+    listed?: boolean;
 }
 ```
 
@@ -1861,6 +1862,7 @@ export interface PluginSessionStart {
 - [prompt](#pluginsessionstart-prompt)
 - [title](#pluginsessionstart-title)
 - [kind](#pluginsessionstart-kind)
+- [listed](#pluginsessionstart-listed)
 
 ### PluginSessionStart prompt
 
@@ -1884,6 +1886,16 @@ title?: string;
 
 ```ts
 kind?: "teaching" | "practice";
+```
+
+### PluginSessionStart listed
+
+`false` keeps the session out of the sidebar's session list, for sessions
+whose home is this plugin's own view. The plugin is then responsible for
+giving the learner a way back to it. It stays an ordinary session otherwise.
+
+```ts
+listed?: boolean;
 ```
 
 ## PluginSettingsRegistration

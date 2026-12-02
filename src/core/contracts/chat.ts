@@ -31,6 +31,10 @@ export interface ChatRecord {
 	imageSnapshots?: Record<string, ImageSnapshot>;
 	/** The session's kind; an absent field reads as teach. */
 	kind?: ChatKind;
+	/** Left out of the sidebar's session list because another screen (a plugin
+	 *  that started it) is its home. It is still a normal session everywhere
+	 *  else: openable by URL, a graph source, searchable from that screen. */
+	unlisted?: true;
 	/** The session's plan tree, written by the native plan tools. */
 	tree?: PlanTree;
 	/** Append-only usage log, separate from message history: one entry per billed
@@ -300,6 +304,8 @@ export interface ChatSummary {
 	updatedAt: string;
 	/** Normalized kind (absent record field reads as teach). */
 	kind: ChatKind;
+	/** See ChatRecord.unlisted. */
+	unlisted?: true;
 	messageCount: number;
 	/** Transcript-derived phase: probe ends at successful probe_done completion;
 	 * plan ends at the first node-tagged teaching question call, not its answer. */

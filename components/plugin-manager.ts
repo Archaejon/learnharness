@@ -474,9 +474,10 @@ export class PluginFrontendManager {
 					if (!options || typeof options !== "object" || typeof options.prompt !== "string" || !options.prompt.trim()) throw new TypeError("A new session requires a nonblank opening prompt");
 					if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) throw new TypeError("A session title must be nonblank text");
 					if (options.kind !== undefined && options.kind !== "teaching" && options.kind !== "practice") throw new TypeError("Session kind must be teaching or practice");
+					if (options.listed !== undefined && typeof options.listed !== "boolean") throw new TypeError("Session listing must be true or false");
 					const created = await this.json("/api/chats", {
 						method: "POST", headers: { "content-type": "application/json" },
-						body: JSON.stringify({ title: options.title ?? options.prompt, ...(options.kind === "practice" ? { kind: "practice" } : {}) }),
+						body: JSON.stringify({ title: options.title ?? options.prompt, ...(options.kind === "practice" ? { kind: "practice" } : {}), ...(options.listed === false ? { unlisted: true } : {}) }),
 						signal: life.controller.signal,
 					}) as { id?: unknown };
 					if (typeof created.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(created.id)) throw new Error("The session could not be created");

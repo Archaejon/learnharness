@@ -260,13 +260,14 @@ surfaces are separate overlay siblings, not children of the background scroll vi
 `openView(id)` and `openSettings()`; the latter two target this plugin. It exposes no
 private React context or graph-selection internals.
 
-`await ctx.app.startSession({prompt, title?, kind?})` creates a native teaching (default)
+`await ctx.app.startSession({prompt, title?, kind?, listed?})` creates a native teaching (default)
 or practice session and stages `prompt` as its opening learner message, resolving the
 new session ID **without navigating**. Record any plugin-side association for that ID
 first, then call `openSession(id)`: the staged message is sent, as ordinary learner
 text, when this window first opens the session. It is same-window staging, not a durable
 queue or a way to send input to an existing session; model readiness is reported by the
-opened session, not checked here.
+opened session, not checked here. `listed: false` keeps the session out of the
+sidebar's session list when the plugin's own view is where the learner opens it from.
 
 ### Actions
 

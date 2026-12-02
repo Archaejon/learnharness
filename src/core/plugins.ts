@@ -392,6 +392,10 @@ export interface PluginSessionStart {
 	title?: string;
 	/** `teaching` (default) starts with the prober; `practice` uses the practice agent. */
 	kind?: "teaching" | "practice";
+	/** `false` keeps the session out of the sidebar's session list, for sessions
+	 * whose home is this plugin's own view. The plugin is then responsible for
+	 * giving the learner a way back to it. It stays an ordinary session otherwise. */
+	listed?: boolean;
 }
 export interface PluginFrontendModule {
 	/** Initialize window-scoped registrations/resources; optionally return cleanup.

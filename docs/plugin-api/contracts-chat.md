@@ -158,6 +158,7 @@ export interface ChatRecord {
     messages: LhMessage[];
     imageSnapshots?: Record<string, ImageSnapshot>;
     kind?: ChatKind;
+    unlisted?: true;
     tree?: PlanTree;
     turns?: TurnUsage[];
     extractions?: ExtractionRunUsage[];
@@ -178,6 +179,7 @@ export interface ChatRecord {
 - [messages](#chatrecord-messages)
 - [imageSnapshots](#chatrecord-imagesnapshots)
 - [kind](#chatrecord-kind)
+- [unlisted](#chatrecord-unlisted)
 - [tree](#chatrecord-tree)
 - [turns](#chatrecord-turns)
 - [extractions](#chatrecord-extractions)
@@ -229,6 +231,16 @@ The session's kind; an absent field reads as teach.
 
 ```ts
 kind?: ChatKind;
+```
+
+### ChatRecord unlisted
+
+Left out of the sidebar's session list because another screen (a plugin
+that started it) is its home. It is still a normal session everywhere
+else: openable by URL, a graph source, searchable from that screen.
+
+```ts
+unlisted?: true;
 ```
 
 ### ChatRecord tree
@@ -362,6 +374,7 @@ export interface ChatSummary {
     createdAt: string;
     updatedAt: string;
     kind: ChatKind;
+    unlisted?: true;
     messageCount: number;
     phase: Phase3;
     pendingQuestion: boolean;
@@ -379,6 +392,7 @@ export interface ChatSummary {
 - [createdAt](#chatsummary-createdat)
 - [updatedAt](#chatsummary-updatedat)
 - [kind](#chatsummary-kind)
+- [unlisted](#chatsummary-unlisted)
 - [messageCount](#chatsummary-messagecount)
 - [phase](#chatsummary-phase)
 - [pendingQuestion](#chatsummary-pendingquestion)
@@ -415,6 +429,14 @@ Normalized kind (absent record field reads as teach).
 
 ```ts
 kind: ChatKind;
+```
+
+### ChatSummary unlisted
+
+See ChatRecord.unlisted.
+
+```ts
+unlisted?: true;
 ```
 
 ### ChatSummary messageCount

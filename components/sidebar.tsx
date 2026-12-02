@@ -470,7 +470,10 @@ function SessionsSidebar() {
 	}, [searching, query, openFolders, setFolderOpen]);
 	const tree = useMemo(() => {
 		if (!chats) return null;
-		const include = kindFilter === "all" ? undefined : (c: ChatListItem) => (c.kind ?? "teach") === kindFilter;
+		// Unlisted sessions live on the screen of the plugin that started them
+		// (a course's lessons), which is where they are opened from.
+		const listed = (c: ChatListItem) => !c.unlisted;
+		const include = (c: ChatListItem) => listed(c) && (kindFilter === "all" || (c.kind ?? "teach") === kindFilter);
 		return buildSessionTree(chats, organization, { query, include });
 	}, [chats, kindFilter, organization, query]);
 	const rows = useMemo(() => tree && flattenSessionTree(tree, isFolderOpen), [tree, isFolderOpen]);
