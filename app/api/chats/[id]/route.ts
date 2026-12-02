@@ -1,5 +1,5 @@
 import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
-import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
+import { pendingPluginQuestionOf, activeProblemOf, lessonProgress, projectView } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
@@ -7,6 +7,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 		// Stats refreshes don't adopt history or need plugin availability.
 		const chat = getChat(id);
 		return chat ? Response.json({ turns: chat.turns, pricing: sessionCost(chat) })
+			: Response.json({ error: "Not found" }, { status: 404 });
+	}
+	if (new URL(req.url).searchParams.get("view") === "progress") {
+		// Read-only: topics done / left on the session's own plan map.
+		const chat = getChat(id);
+		return chat ? Response.json({ progress: lessonProgress(projectView(chat.messages), chat.tree) })
 			: Response.json({ error: "Not found" }, { status: 404 });
 	}
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id);

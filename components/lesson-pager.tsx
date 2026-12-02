@@ -21,7 +21,8 @@ import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/components/settings/appearance";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { lessonSections, pageIndexOfMessage, type AppearanceSettings, type LessonPage, type UserSettings } from "@/src/core";
+import { lessonProgressLabel, lessonSections, pageIndexOfMessage, type AppearanceSettings, type LessonPage, type LessonProgress, type UserSettings } from "@/src/core";
+import { readLessonPage, writeLessonPage } from "@/components/session-drafts";
 
 // ─── which page is showing ───────────────────────────────────────────────────
 
@@ -65,11 +66,28 @@ export interface LessonNavigation {
 	reveal: (sourceMessageId: string) => boolean;
 }
 
-export function useLessonNavigation(pages: readonly LessonPage[]): LessonNavigation {
+export function useLessonNavigation(pages: readonly LessonPage[], chatId?: string): LessonNavigation {
 	const [nav, setNav] = useState<LessonNav>({ follow: true });
 	const activeIndex = activeLessonPage(pages, nav);
 	const pagesRef = useRef(pages);
 	pagesRef.current = pages;
+	// The page being read survives a reload (session-drafts.ts): restored once,
+	// when the pages first exist; afterwards every move is written back.
+	const restored = useRef(false);
+	const hasPages = pages.length > 0;
+	useEffect(() => {
+		if (restored.current || !hasPages) return;
+		restored.current = true;
+		const stored = chatId ? readLessonPage(chatId) : null;
+		if (!stored) return;
+		const current = pagesRef.current;
+		const byId = current.findIndex((page) => page.id === stored.pageId);
+		setNav(lessonNavFor(current, byId >= 0 ? byId : stored.index));
+	}, [chatId, hasPages]);
+	useEffect(() => {
+		if (!restored.current || !chatId) return;
+		writeLessonPage(chatId, nav.follow ? null : { pageId: nav.pageId, index: nav.index });
+	}, [chatId, nav]);
 	const goTo = useCallback((index: number) => {
 		const next = lessonNavFor(pagesRef.current, index);
 		setNav((previous) => (sameNav(previous, next) ? previous : next));
@@ -158,6 +176,36 @@ export function LessonViewToggle({ paged, onChange, className }: {
 					{label}
 				</button>
 			))}
+		</div>
+	);
+}
+
+// ─── lesson progress ─────────────────────────────────────────────────────────
+
+/** Under the top bar: one segment per topic on the lesson map (done, current,
+ *  still to come) and a line saying how much is done and how much is left.
+ *  Derived from the transcript (core/lesson-progress.ts); both lesson views. */
+export function LessonProgressStrip({ progress }: { progress: LessonProgress }) {
+	const label = lessonProgressLabel(progress);
+	const current = !progress.complete && progress.current ? progress.current.title : null;
+	return (
+		<div data-testid="lesson-progress" data-session-find-exclude="" data-percent={progress.percent}
+			className="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 py-1.5 font-ui text-xs text-muted-foreground">
+			<div role="progressbar" aria-label="Lesson progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-valuetext={label}
+				className="flex h-1.5 min-w-24 max-w-md flex-1 items-stretch gap-0.5">
+				{progress.total === 0 ? (
+					<span className={cn("flex-1 rounded-full", progress.complete ? "bg-primary" : "bg-border/70")} />
+				) : progress.topics.map((topic, index) => (
+					<span key={topic.id} data-testid="lesson-progress-topic" data-status={topic.status}
+						title={`${index + 1}. ${topic.title} (${topic.status === "done" ? "done" : topic.status === "current" ? "in progress" : "to come"})`}
+						className={cn(
+							"flex-1 rounded-full",
+							topic.status === "done" ? "bg-primary" : topic.status === "current" ? "animate-pulse bg-primary/45" : "bg-border/70",
+						)} />
+				))}
+			</div>
+			<span data-testid="lesson-progress-label" className="shrink-0 tabular-nums">{label}</span>
+			{current && <span data-testid="lesson-progress-current" className="min-w-0 flex-1 truncate text-muted-foreground/70" title={current}>Now: {current}</span>}
 		</div>
 	);
 }

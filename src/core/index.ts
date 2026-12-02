@@ -105,6 +105,8 @@ export * from "./side-chat.ts";
 // lesson-pages.ts (paged lessons): the transcript projected one step per
 // page plus its outline sections. Pure, browser-safe, view-only.
 export * from "./lesson-pages.ts";
+// lesson-progress.ts: topics done / left on a session's own plan map.
+export * from "./lesson-progress.ts";
 export * from "./plugins.ts";
 export * from "./plugin-questions.ts";
 export * from "./plugin-problems.ts";

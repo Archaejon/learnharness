@@ -486,6 +486,14 @@ export class PluginFrontendManager {
 					if (!stashOpeningPrompt(created.id, options.prompt)) throw new Error(`Session ${created.id} was created, but its opening message could not be staged`);
 					return created.id;
 				},
+				sessionProgress: async id => {
+					if (!this.current(life)) throw new Error("Plugin is no longer active");
+					if (typeof id !== "string" || !/^[A-Za-z0-9_-]+$/.test(id)) throw new TypeError("A session ID is required");
+					const response = await this.host.fetch(`/api/chats/${encodeURIComponent(id)}?view=progress`, { signal: life.controller.signal });
+					if (response.status === 404) return null;
+					if (!response.ok) throw new Error(`Session progress could not be read (status ${response.status})`);
+					return ((await response.json()) as { progress?: import("@/src/core").LessonProgress }).progress ?? null;
+				},
 				openView: id => { if (this.current(life)) this.host.navigate(pluginViewPath(info.id, id)); },
 				openSettings: () => { if (this.current(life)) this.host.openSettings?.(info.id); },
 			},

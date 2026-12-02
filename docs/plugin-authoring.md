@@ -256,7 +256,7 @@ the document, top bar or sidebar. Plugins may still provide their own bounded
 scrollers; content that fits does not create a second host scrollbar. Page-body
 surfaces are separate overlay siblings, not children of the background scroll viewport.
 
-`ctx.app` exposes `pathname()`, `openSession(id)`, `startSession(options)`, `openHome()`,
+`ctx.app` exposes `pathname()`, `openSession(id)`, `startSession(options)`, `sessionProgress(id)`, `openHome()`,
 `openView(id)` and `openSettings()`; the latter two target this plugin. It exposes no
 private React context or graph-selection internals.
 
@@ -268,6 +268,13 @@ text, when this window first opens the session. It is same-window staging, not a
 queue or a way to send input to an existing session; model readiness is reported by the
 opened session, not checked here. `listed: false` keeps the session out of the
 sidebar's session list when the plugin's own view is where the learner opens it from.
+
+`await ctx.app.sessionProgress(id)` reads how far a teaching session is through its own plan
+map: `{phase, topics, total, done, percent, current, complete}`, derived from the saved
+transcript when called (`null` if the session is gone). A topic is done once a tagged check
+on it has been answered or the teacher has moved on from it. A plugin tool whose name ends
+in `lesson_complete` marks the whole lesson complete when its call succeeds; the session's
+own progress bar follows the same rule.
 
 ### Actions
 

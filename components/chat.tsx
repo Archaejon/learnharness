@@ -128,8 +128,9 @@ import {
 	questionNeedsReveal,
 } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
-import { lessonPages, pageIndexOfMessage, type LessonPageSlice } from "@/src/core";
-import { LessonOutlinePanel, LessonPagerBar, LessonViewToggle, useLessonNavigation, useNarrowContainer, usePagedLessonsSetting } from "@/components/lesson-pager";
+import { lessonPages, lessonProgress, pageIndexOfMessage, type LessonPageSlice } from "@/src/core";
+import { LessonOutlinePanel, LessonPagerBar, LessonProgressStrip, LessonViewToggle, useLessonNavigation, useNarrowContainer, usePagedLessonsSetting } from "@/components/lesson-pager";
+import { readComposerDraft, writeComposerDraft } from "@/components/session-drafts";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
 
 /**
@@ -314,7 +315,7 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
+	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionDraftRevision, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
 
 	const controller = useOptionalInteractionLayers();
@@ -691,7 +692,7 @@ export function Chat({
 				? previous
 				: { questionId: pendingQuestionId, value, revision: previous.revision + 1 },
 		);
-	}, [pendingQuestionId, questionDraft, pluginQuestionDraft]);
+	}, [pendingQuestionId, questionDraft, pluginQuestionDraft, questionDraftRevision]);
 
 	// The phase at every message (one linear fold): the transcript draws a
 	// color-coded dotted divider at each boundary; the header chip reads the
@@ -706,11 +707,22 @@ export function Chat({
 	const composerEditRevision = useRef(0);
 	const applyText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
+		writeComposerDraft(chatId, v);
 		setComposerDraftRevision((revision) => revision + 1);
-	}, []);
+	}, [chatId]);
 	const recordComposerText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
-	}, []);
+		writeComposerDraft(chatId, v);
+	}, [chatId]);
+	// Unsent composer text kept from before a reload (session-drafts.ts). Read
+	// after mount; an untouched new session is left to its opening prompt.
+	useEffect(() => {
+		if (initialMessages.length === 0 || textRef.current) return;
+		const saved = readComposerDraft(chatId);
+		if (saved) applyText(saved);
+		// Mount-only: later edits own the field.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [chatId]);
 	// Saved slot completeness is live, but the session's selected route
 	// comes from its own ordinary model control, never today's Strong pin.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
@@ -1311,7 +1323,9 @@ export function Chat({
 		() => (paged ? lessonPages(messages, { tree: planTree, live: busy }) : []),
 		[paged, messages, planTree, busy],
 	);
-	const lesson = useLessonNavigation(pages);
+	const lesson = useLessonNavigation(pages, chatId);
+	// How far the lesson is through its own map (topics done / left).
+	const progress = useMemo(() => (kind !== "practice" ? lessonProgress(messages, planTree) : null), [kind, messages, planTree]);
 	// Part-level visibility: view-message index → the active page's slice.
 	const pageSlices = useMemo<ReadonlyMap<number, LessonPageSlice> | null>(
 		() => (paged && lesson.activePage ? new Map(lesson.activePage.slices.map((slice) => [slice.messageIndex, slice])) : null),
@@ -1955,6 +1969,7 @@ export function Chat({
 					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
+				{progress && messages.length > 0 && <LessonProgressStrip progress={progress} />}
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} placeholder={paged ? "Find in this page…" : undefined} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
@@ -2302,6 +2317,7 @@ export function Chat({
 					reconciliation={reconciliation}
 					onRetrySync={() => { void reconcile(); }}
 					initialQuestionDraft={pending ? questionDraft(pending.key)?.form : undefined}
+					questionDraftRevision={questionDraftRevision}
 					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
 					workingRef={workingRef}
 					practice={activeProblem}
@@ -2320,7 +2336,7 @@ export function Chat({
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
-					onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; }}
+					onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; else if (pending) saveQuestionDraft(pending.key, { readingThinking: value }); }}
 					phase={phases.at(-1) ?? "probe"}
 					turns={turns}
 					contextTokens={contextTokens}
@@ -2626,6 +2642,7 @@ export function DockOverlay({
 	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
 	initialQuestionDraft,
 	onSaveQuestionDraft,
+	questionDraftRevision,
 	workingRef,
 	practice, pluginPractice,
 	compactionRunning,
@@ -2674,6 +2691,8 @@ export function DockOverlay({
 	onRetrySync(): void;
 	initialQuestionDraft?: QuestionFormDraft;
 	onSaveQuestionDraft: (draft: QuestionFormDraft) => void;
+	/** Bumped when a draft kept from before a reload was adopted: the form remounts on it. */
+	questionDraftRevision?: number;
 	/** The dock's current unsubmitted working, for the side thread. */
 	workingRef?: { current: string };
 	/** Compaction running for this chat (round 14) — the docks' submit
@@ -3203,7 +3222,9 @@ export function DockOverlay({
 									hasPendingInput={onBuiltinPendingInput}
 									preparing={preparing}
 									initialDraft={initialQuestionDraft}
+									draftRevision={questionDraftRevision}
 									onSaveDraft={onSaveQuestionDraft}
+									onDraftChange={onSaveQuestionDraft}
 									workingRef={workingRef}
 									onEscape={dictationCancel}
 									dictationClaim={!revealPending}

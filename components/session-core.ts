@@ -40,6 +40,7 @@ import {
 } from "../src/core";
 
 import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
+import { readQuestionDrafts, writeQuestionDrafts } from "./session-drafts.ts";
 import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
@@ -1186,13 +1187,40 @@ export class SessionModel {
 
 	saveQuestionDraft(questionKey: string, draft: Partial<QuestionDraft>): void {
 		this.questionDrafts.set(questionKey, { ...this.questionDrafts.get(questionKey), ...draft });
+		this.persistQuestionDrafts();
+	}
+
+	/** Bumped when a stored draft was adopted, so the open form can remount on it. */
+	questionDraftRevision = 0;
+	private draftsRestored = false;
+
+	/** Adopt the pending question's draft kept from before a reload (see
+	 *  session-drafts.ts). Called once after mount: storage is never read
+	 *  while rendering, so the first client render matches the server's. */
+	restoreQuestionDrafts(): void {
+		if (this.draftsRestored) return;
+		this.draftsRestored = true;
+		const pendingKey = pendingQuestionOf(this.base)?.key;
+		const stored = pendingKey === undefined ? undefined : readQuestionDrafts(this.chatId).get(pendingKey);
+		if (pendingKey !== undefined && stored && !this.questionDrafts.has(pendingKey)) {
+			this.questionDrafts.set(pendingKey, stored);
+			this.questionDraftRevision++;
+			this.onChange?.();
+		}
+		this.persistQuestionDrafts();
+	}
+
+	private persistQuestionDrafts(): void {
+		if (this.draftsRestored) writeQuestionDrafts(this.chatId, this.questionDrafts);
 	}
 
 	private forgetResolvedDrafts(record: readonly LhMessage[]): void {
 		const pendingKey = pendingQuestionOf(record)?.key;
+		let forgot = false;
 		for (const key of this.questionDrafts.keys()) {
-			if (key !== pendingKey) this.questionDrafts.delete(key);
+			if (key !== pendingKey) { this.questionDrafts.delete(key); forgot = true; }
 		}
+		if (forgot) this.persistQuestionDrafts();
 		for (const [id, key] of this.unconfirmedAnswers) {
 			if (key !== pendingKey) this.unconfirmedAnswers.delete(id);
 		}

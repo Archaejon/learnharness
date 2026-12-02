@@ -194,6 +194,11 @@ export interface QuestionDockProps {
 	/** Restore only this call's unconfirmed submission after recovery. */
 	initialDraft?: QuestionFormDraft;
 	onSaveDraft?: (draft: QuestionFormDraft) => void;
+	/** The half-filled form as the learner edits it (kept across a reload).
+	 *  Separate from onSaveDraft, which is the snapshot taken at submission. */
+	onDraftChange?: (draft: QuestionFormDraft) => void;
+	/** Bumped when a stored draft was adopted after mount: the form remounts on it. */
+	draftRevision?: number;
 	/** Escape in a question field stops dictation (STT wave) — threaded
 	 *  from the page that owns the dictation hook. */
 	onEscape?: () => void;
@@ -236,6 +241,8 @@ export function QuestionDock({
 	preparing,
 	initialDraft,
 	onSaveDraft,
+	onDraftChange,
+	draftRevision,
 	onEscape,
 	phase = "probe",
 	dictationClaim = true,
@@ -284,6 +291,7 @@ export function QuestionDock({
 			)}
 			<div className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
 				<QuestionDockForm
+					key={draftRevision ?? 0}
 					viewReader={viewReader}
 					toolName={toolName}
 					toolCallId={toolCallId}
@@ -296,6 +304,7 @@ export function QuestionDock({
 					preparing={preparing}
 					initialDraft={initialDraft}
 					onSaveDraft={onSaveDraft}
+					onDraftChange={onDraftChange}
 					onEscape={onEscape}
 					workingRef={workingRef}
 					dictationClaim={dictationClaim}
@@ -391,6 +400,7 @@ function QuestionDockForm({
 	preparing,
 	initialDraft,
 	onSaveDraft,
+	onDraftChange,
 	onEscape,
 	dictationClaim = true,
 	compactionRunning = false,
@@ -480,6 +490,16 @@ function QuestionDockForm({
 	// between questions, so each question starts fresh at 50.
 	const [confIdx, setConfIdx] = useState<number>(initialDraft?.confidenceIndex ?? DEFAULT_CONFIDENCE_INDEX);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
+	// Keep the half-filled form as the learner works, so a reload or a remount
+	// brings it back (the session model stores it; see session-drafts.ts).
+	// Not on mount: an untouched form must not replace a draft awaiting restore.
+	const saveDraftRef = useRef(onDraftChange);
+	saveDraftRef.current = onDraftChange;
+	const draftTouched = useRef(false);
+	useEffect(() => {
+		if (!draftTouched.current) { draftTouched.current = true; return; }
+		saveDraftRef.current?.({ selection: { ...sel, selected: new Set(sel.selected) }, thinking, other, text, confidenceIndex: confIdx });
+	}, [sel, thinking, other, text, confIdx]);
 
 	// The PRIMARY dictation input (owner, STT round 1): while a question
 	// waits, dictated finals land HERE, never in the hidden composer — text

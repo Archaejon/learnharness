@@ -710,6 +710,7 @@ export interface PluginFrontendContext {
         pathname(): string;
         openSession(id: string): void;
         startSession(options: PluginSessionStart): Promise<string>;
+        sessionProgress(id: string): Promise<import("./lesson-progress.ts").LessonProgress | null>;
         openHome(): void;
         openView(id: string): void;
         openSettings(): void;
@@ -717,7 +718,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSessionStart](plugins.md#pluginsessionstart), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [LessonProgress](lesson-progress.md#lessonprogress), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSessionStart](plugins.md#pluginsessionstart), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -746,6 +747,7 @@ export interface PluginFrontendContext {
 - [app.pathname](#pluginfrontendcontext-apppathname)
 - [app.openSession](#pluginfrontendcontext-appopensession)
 - [app.startSession](#pluginfrontendcontext-appstartsession)
+- [app.sessionProgress](#pluginfrontendcontext-appsessionprogress)
 - [app.openHome](#pluginfrontendcontext-appopenhome)
 - [app.openView](#pluginfrontendcontext-appopenview)
 - [app.openSettings](#pluginfrontendcontext-appopensettings)
@@ -1090,6 +1092,7 @@ app: {
     pathname(): string;
     openSession(id: string): void;
     startSession(options: PluginSessionStart): Promise<string>;
+    sessionProgress(id: string): Promise<import("./lesson-progress.ts").LessonProgress | null>;
     openHome(): void;
     openView(id: string): void;
     openSettings(): void;
@@ -1139,6 +1142,23 @@ startSession(options: PluginSessionStart): Promise<string>;
 | `options` | `PluginSessionStart` |
 
 **Returns:** `Promise<string>`.
+
+### PluginFrontendContext app.sessionProgress
+
+How far a teaching session is through its own plan map: topics done,
+current and still to come, derived from its saved transcript at call
+time. Read-only. Resolves null when the session no longer exists; rejects
+after activation expiry or on a transport failure.
+
+```ts
+sessionProgress(id: string): Promise<import("./lesson-progress.ts").LessonProgress | null>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `id` | `string` |
+
+**Returns:** `Promise<import("./lesson-progress.ts").LessonProgress \| null>`.
 
 ### PluginFrontendContext app.openHome
 

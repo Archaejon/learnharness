@@ -21,6 +21,7 @@ import {
 	lessonNavFor,
 	lessonPageComplete,
 	LessonPagerBar,
+	LessonProgressStrip,
 	LessonViewToggle,
 	useLessonNavigation,
 	useNarrowContainer,
@@ -29,7 +30,7 @@ import {
 } from "../components/lesson-pager.tsx";
 import { AppearanceProvider, useAppearance } from "../components/settings/appearance.tsx";
 import { SETTINGS_SAVED_EVENT } from "../components/settings-signal.ts";
-import { DEFAULT_THEME, type AppearanceSettings, type LessonPage } from "../src/core/index.ts";
+import { DEFAULT_THEME, lessonProgress, type AppearanceSettings, type LessonPage } from "../src/core/index.ts";
 
 // ─── fixtures ────────────────────────────────────────────────────────────────
 
@@ -446,5 +447,53 @@ describe("the Pages | Continuous switch", () => {
 		} finally {
 			console.error = originalError;
 		}
+	});
+});
+
+// ─── surviving a reload ──────────────────────────────────────────────────────
+
+describe("paged lessons — the page being read survives a reload", () => {
+	it("a pinned page is stored per session and restored on the next mount; following stores nothing", async () => {
+		let harness = mount();
+		let nav!: LessonNavigation;
+		function Probe({ pages }: { pages: LessonPage[] }) {
+			nav = useLessonNavigation(pages, "chat_a");
+			return null;
+		}
+		await act(async () => harness.root.render(<Probe pages={PAGES} />));
+		assert.equal(nav.activeIndex, 4);
+		assert.equal(harness.store.get("lh:session-view:chat_a"), undefined);
+		await act(async () => nav.goTo(2));
+		assert.deepEqual(JSON.parse(harness.store.get("lh:session-view:chat_a")!).page, { pageId: "p3", index: 2 });
+		const kept = harness.store.get("lh:session-view:chat_a")!;
+		// "Reload": a fresh mount with the same storage, pages arriving after the first render.
+		await act(async () => harness.root.unmount());
+		harness.restore(); mounted = null;
+		harness = mount();
+		harness.store.set("lh:session-view:chat_a", kept);
+		await act(async () => harness.root.render(<Probe pages={[]} />));
+		await act(async () => harness.root.render(<Probe pages={PAGES} />));
+		assert.deepEqual([nav.activeIndex, nav.following, nav.activePage?.id], [2, false, "p3"]);
+		// Returning to the live step forgets the stored page.
+		await act(async () => nav.followLive());
+		assert.equal(harness.store.get("lh:session-view:chat_a"), undefined);
+	});
+});
+
+describe("LessonProgressStrip", () => {
+	const tree = { version: 1, edges: [], nodes: [{ id: "a", title: "Roots" }, { id: "b", title: "Markers" }] };
+	const quiz = (nodeId: string, state: string) => ({ type: "tool-quiz", state, input: { nodeId, type: "check", question: "?" } });
+	it("shows one segment per topic, the share done and the current topic", () => {
+		const progress = lessonProgress([{ parts: [quiz("a", "output-available"), quiz("b", "input-available")] }], tree);
+		const { document } = parseHTML(`<div id="x">${renderToStaticMarkup(<LessonProgressStrip progress={progress} />)}</div>`);
+		assert.deepEqual([...document.querySelectorAll('[data-testid="lesson-progress-topic"]')].map((node) => node.getAttribute("data-status")), ["done", "current"]);
+		assert.equal(document.querySelector('[data-testid="lesson-progress-label"]')!.textContent, "50% · 1 of 2 topics done · 1 left");
+		assert.equal(document.querySelector('[data-testid="lesson-progress-current"]')!.textContent, "Now: Markers");
+		assert.equal(document.querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow"), "50");
+	});
+	it("before the lesson map exists it says which phase the session is in", () => {
+		const { document } = parseHTML(`<div id="x">${renderToStaticMarkup(<LessonProgressStrip progress={lessonProgress([{ parts: [{ type: "text" }] }], null)} />)}</div>`);
+		assert.equal(document.querySelector('[data-testid="lesson-progress-label"]')!.textContent, "Warm-up");
+		assert.equal(document.querySelectorAll('[data-testid="lesson-progress-topic"]').length, 0);
 	});
 });

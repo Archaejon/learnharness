@@ -153,6 +153,14 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 		return () => off?.();
 	}, []);
 
+	// Until hydration the layout's boot script holds the sidebar at its stored
+	// state (html[data-lh-sidebar], app/layout.tsx + globals.css) so a reload
+	// does not show it closed and then opening. Released once React's own
+	// state has been committed.
+	useEffect(() => {
+		if (mounted) delete document.documentElement.dataset.lhSidebar;
+	}, [mounted]);
+
 	// Narrow-window auto-close/auto-restore (see SIDEBAR_AUTOCLOSE note):
 	// fires only on actual resizes — a boolean compare, no layout work.
 	// Both this and the mount effect land before the first paint, so a
@@ -221,7 +229,7 @@ export function SidebarToggle() {
 	return (
 		<span
 			className={cn(
-				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-200",
+				"lh-sidebar-toggle sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-200",
 				open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
 			)}
 		>
@@ -824,7 +832,7 @@ function SessionsSidebar() {
 
 	return (
 		<aside
-			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
+			className={cn("lh-sidebar sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 		>
 			<div className="flex h-full w-72 flex-col border-r bg-background">

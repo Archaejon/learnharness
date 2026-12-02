@@ -451,6 +451,20 @@ describe("plugin-started native sessions", () => {
 		const values = new Map<string, string>();
 		return { values, api: { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => { values.set(k, v); }, removeItem: (k: string) => { values.delete(k); } } };
 	}
+	it("reads a session's lesson progress; a missing session resolves null", async () => {
+		let ctx!: PluginFrontendContext;
+		const f = fixture({ activate(context) { ctx = context; } }, { fetch: async (url) => {
+			if (String(url) === "/api/chats/chat_1?view=progress") return Response.json({ progress: { phase: "teach", topics: [], total: 4, done: 1, percent: 25, current: null, complete: false } });
+			if (String(url) === "/api/chats/gone?view=progress") return Response.json({ error: "Not found" }, { status: 404 });
+			return Response.json({ plugins: [], directory: "/fixture/plugins" });
+		} });
+		f.manager.reconcile([info()]); await tick();
+		assert.equal((await ctx.app.sessionProgress("chat_1"))?.percent, 25);
+		assert.equal(await ctx.app.sessionProgress("gone"), null);
+		await assert.rejects(ctx.app.sessionProgress("../x"), TypeError);
+		f.manager.dispose();
+		await assert.rejects(ctx.app.sessionProgress("chat_1"), /no longer active/);
+	});
 	it("creates the record, stages the opening message and resolves the ID without navigating", async () => {
 		let ctx!: PluginFrontendContext;
 		const bodies: unknown[] = [];

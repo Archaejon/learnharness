@@ -853,3 +853,10 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+/* Before hydration (app/layout.tsx boot script): the sidebar at its stored
+   open state, so a reload does not paint it closed and then opening. The
+   attribute is removed once React has committed the same state. */
+html[data-lh-sidebar="open"] .lh-sidebar { width: 18rem; }
+html[data-lh-sidebar="open"] .lh-sidebar-toggle { width: 0; margin-right: -0.75rem; }
+html[data-lh-sidebar="open"] .lh-sidebar-toggle > * { opacity: 0; pointer-events: none; }

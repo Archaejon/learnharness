@@ -19,6 +19,8 @@ A layer above the single teaching session:
 - **Speech**: words and phrases can be played aloud in reviews, in the item browser, and inside lessons through a `say` code fence the teacher writes around new phrases (`hidden` makes a listening item).
 
 - **The course page is a map.** Modules run down a path; each unit is a tile that opens to show its lessons as numbered nodes, with the unit's own tools beside them: **Practice** (every review item of the unit once, without touching the schedule), **Review** (objectives, each lesson's targets, outcomes, summary and items on one page), **Quiz** and **Examiner**. A rail on the left holds the next step, the items due for review and a module index.
+- **Progress inside a lesson.** A lesson shows a bar under its top bar with one segment per topic on its map, the share done and how many are left; the course map draws the same share as a ring on a lesson in progress. It is derived from the transcript (`src/core/lesson-progress.ts`), not stored: a topic is done once a tagged check on it is answered or the teacher moves on, and `course_lesson_complete` finishes the lesson.
+- **A reload keeps your place.** The half-filled answer to the waiting question, unsent composer text and the page being read are kept per session in the browser's local storage (`components/session-drafts.ts`) and restored after a refresh or restart. They are never part of the session record.
 - **Course sessions are contained.** Lessons, setup and examiner sessions are started with `listed: false`, so they do not appear in the sidebar's session list; they are opened from the course map, and each carries a *Course* button back.
 - **Sentence blocks** (language courses): the teacher writes model sentences in a `sentence` fence, marking blocks as `[text]n` on the target, reading and meaning lines. The lesson shows them in matching colours; pointing at a block lights its counterparts. With `build`, only the meaning is shown and the learner assembles the sentence before revealing it. The format and the rhythm (whole sentence, blocks, recall, recombine) are in `prompts.cjs`; the renderer is `sentence.js`.
 
@@ -33,13 +35,14 @@ A layer above the single teaching session:
 
 ## How it uses the host
 
-Everything is done through the plugin API. Four additions were needed (all additive, documented in the [authoring guide](plugin-authoring.md) and generated reference):
+Everything is done through the plugin API. Five additions were needed (all additive, documented in the [authoring guide](plugin-authoring.md) and generated reference):
 
 | Addition | Why Courses needs it |
 | --- | --- |
 | `ctx.app.startSession({prompt, title?, kind?})` (frontend) | A plugin could open a session but not create one. Creates the record, stages the opening learner message through the existing same-window stash, resolves the ID without navigating, so the plugin can bind the session to a lesson before the first turn runs. |
 | `registerInstructions({agents, text(context)})` (backend) | Instructions were static text for every session. A function of the frozen `{chatId, agent}` lets Courses give doctrine only to sessions it started, and different doctrine to the prober and the teacher. Ordinary sessions are unchanged. |
 | `PluginAction.hidden` (frontend) | Session top-bar buttons (*Course*, *Next lesson*) should exist only in sessions the plugin started, not appear disabled everywhere. |
+| `ctx.app.sessionProgress(id)` (frontend) | Lets the course map show how far a lesson in progress has got without reading session records itself. |
 | `startSession({listed: false})` / `ChatRecord.unlisted` | Keeps course sessions out of the sidebar list; the course map is where they are opened. |
 
 Per session, the plugin contributes:

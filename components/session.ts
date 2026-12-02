@@ -118,6 +118,9 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		(problemCallId: string) => void model.dismissProblem(problemCallId),
 		[model],
 	);
+	// Storage is read after mount (never while rendering): a draft kept from
+	// before a reload is adopted here and bumps questionDraftRevision.
+	useEffect(() => { model.restoreQuestionDrafts(); }, [model]);
 	const questionDraft = useCallback((questionKey: string) => model.questionDraft(questionKey), [model]);
 	const saveQuestionDraft = useCallback((questionKey: string, draft: Parameters<SessionModel["saveQuestionDraft"]>[1]) => model.saveQuestionDraft(questionKey, draft), [model]);
 	const setMessages = useCallback((record: LhMessage[], turnError?: string, availability?: Parameters<SessionModel["setMessages"]>[2], problemAvailability?: Parameters<SessionModel["setMessages"]>[3]) => model.setMessages(record, turnError, availability, problemAvailability), [model]);
@@ -158,6 +161,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		dismissQuestion,
 		dismissProblem,
 		questionDraft,
+		questionDraftRevision: model.questionDraftRevision,
 		saveQuestionDraft,
 		setMessages,
 		adoptRecord,

@@ -36,6 +36,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			suppressHydrationWarning
 		>
 			<body className="min-h-dvh antialiased">
+			{/* Before hydration: hold the sidebar at its stored state so a reload
+			    does not paint it closed first (components/sidebar.tsx releases it).
+			    Mirrors the sidebar's own rule: open unless stored "0", and never
+			    in a narrow desktop window. */}
+			<script dangerouslySetInnerHTML={{ __html: `try{if(localStorage.getItem("lh:sidebar-open")!=="0"&&(!window.lh||innerWidth>=928))document.documentElement.dataset.lhSidebar="open"}catch(e){}` }} />
 			{/* The notification channel rides OUTSIDE everything: sidebar, dock,
 				 and pages all subscribe as the polls retire (push S3, 2026-10-02). */}
 			<ServerEventsProvider>

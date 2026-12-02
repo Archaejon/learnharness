@@ -179,6 +179,9 @@ export function activate(ctx) {
     const STATE_CLASS = { mastered: 'skip', unplanned: 'locked', planning: 'busy', ready: 'ready', 'in-progress': 'current', quiz: 'current', complete: 'done' };
     let focusedCourse = (() => { try { return globalThis.localStorage.getItem('lh.courses.focused'); } catch { return null; } })();
     let openUnit = null, pickedLesson = null;
+    const lessonProgress = new Map(); // session ID → progress of a lesson in progress
+    const progressOf = lesson => (lesson.status === 'active' && lesson.chatId ? lessonProgress.get(lesson.chatId) ?? null : null);
+    const progressText = p => (p.complete ? 'Finished' : p.total ? `${p.percent}% · ${p.done} of ${p.total} topics done` : p.phase === 'probe' ? 'Warm-up' : 'Planning');
     const focus = id => { focusedCourse = id; openUnit = null; pickedLesson = null; try { globalThis.localStorage.setItem('lh.courses.focused', id); } catch { /* convenience only */ } draw(snapshot); };
     const courseMenu = (course, anchor, rs) => kit.menu(anchor, [
       { key: 'rename', label: 'Rename…', onSelect: () => renameDialog(course) },
@@ -196,7 +199,8 @@ export function activate(ctx) {
       const head = el('div', 'cr-lesson-head'); panel.append(head);
       head.append(el('span', 'cr-lesson-title', `Lesson ${index + 1}: ${lesson.title}`));
       if (lesson.kind !== 'lesson') kit.badge(head, lesson.kind === 'repair' ? 'Repair' : 'Review', '#d97706', rs);
-      head.append(el('span', 'cr-muted', LESSON_STATUS[lesson.status]));
+      const progress = progressOf(lesson);
+      head.append(el('span', 'cr-muted', progress ? `${LESSON_STATUS[lesson.status]} · ${progressText(progress)}` : LESSON_STATUS[lesson.status]));
       const controls = el('div', 'cr-row-actions'); head.append(controls);
       if (lesson.status === 'active' && lesson.chatId) kit.button(controls, 'Continue', guarded(() => openLesson(lesson.id)), rs, { variant: 'default' });
       else if (lesson.status === 'done' && lesson.chatId) kit.button(controls, 'Open lesson', guarded(() => openLesson(lesson.id)), rs);
@@ -268,7 +272,9 @@ export function activate(ctx) {
       const picked = unit.lessons.find(l => l.id === pickedLesson) ?? unit.lessons.find(l => l.id === course.next.lessonId) ?? null;
       unit.lessons.forEach((lesson, index) => {
         const node = el('button', `cr-node cr-lesson-node cr-lesson-${lesson.status}${lesson.id === course.next.lessonId ? ' cr-node-next' : ''}${picked?.id === lesson.id ? ' cr-node-picked' : ''}`); node.type = 'button';
-        node.title = `${lesson.title} — ${LESSON_STATUS[lesson.status]}`; node.setAttribute('aria-label', `Lesson ${index + 1}: ${lesson.title}, ${LESSON_STATUS[lesson.status]}`);
+        const progress = progressOf(lesson), status = progress ? `${LESSON_STATUS[lesson.status]}, ${progressText(progress)}` : LESSON_STATUS[lesson.status];
+        if (progress) { node.classList.add('cr-lesson-progress'); node.style.setProperty('--cr-p', String(progress.percent)); }
+        node.title = `${lesson.title} — ${status}`; node.setAttribute('aria-label', `Lesson ${index + 1}: ${lesson.title}, ${status}`);
         node.append(el('span', 'cr-node-face', lesson.status === 'done' ? '✓' : lesson.kind === 'repair' ? '↺' : String(index + 1)));
         node.addEventListener('click', () => { pickedLesson = lesson.id; openUnit = unit.id; draw(snapshot); }, { signal: rs });
         node.addEventListener('dblclick', guarded(() => openLesson(lesson.id)), { signal: rs });
@@ -359,10 +365,26 @@ export function activate(ctx) {
       }
       courseMap(current, rs);
     }
+    // Lessons in progress show how far they are: asked of the host per session
+    // (topics done on the lesson's own map), refreshed whenever the state changes.
+    async function loadProgress(state) {
+      if (typeof ctx.app.sessionProgress !== 'function') return;
+      const active = state.courses.flatMap(c => c.modules ?? []).flatMap(m => m.units).flatMap(u => u.lessons).filter(l => l.status === 'active' && l.chatId);
+      let changed = false;
+      await Promise.all(active.map(async lesson => {
+        try {
+          const value = await ctx.app.sessionProgress(lesson.chatId);
+          const before = lessonProgress.get(lesson.chatId);
+          if (value && (!before || before.done !== value.done || before.total !== value.total || before.complete !== value.complete)) { lessonProgress.set(lesson.chatId, value); changed = true; }
+        } catch { /* the map still works without the percentage */ }
+      }));
+      if (changed && !signal.aborted && snapshot) draw(snapshot);
+    }
     observe((state, loadError) => {
       if (signal.aborted) return;
       if (loadError) { showError(loadError); return; }
       draw(state);
+      void loadProgress(state);
     }, signal);
     return () => { view.abort(); root.remove(); };
   }

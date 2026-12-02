@@ -376,6 +376,11 @@ export interface PluginFrontendContext {
 		 * Rejects after activation expiry, on blank input, or if creation or staging
 		 * fails. This is not a way to send input to an existing session. */
 		startSession(options: PluginSessionStart): Promise<string>;
+		/** How far a teaching session is through its own plan map: topics done,
+		 * current and still to come, derived from its saved transcript at call
+		 * time. Read-only. Resolves null when the session no longer exists; rejects
+		 * after activation expiry or on a transport failure. */
+		sessionProgress(id: string): Promise<import("./lesson-progress.ts").LessonProgress | null>;
 		/** Navigate to the host home page. */
 		openHome(): void;
 		/** Navigate to this plugin's registered view ID, not another plugin's view. */

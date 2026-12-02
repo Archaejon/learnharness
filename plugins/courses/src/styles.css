@@ -208,6 +208,8 @@
 .cr-root .cr-node-caption { font-size: 10.5px; color: var(--muted-foreground, #888); text-align: center; line-height: 1.2; }
 .cr-root .cr-lesson-node.cr-lesson-done .cr-node-face, .cr-root .cr-node-tile.cr-lesson-done .cr-node-face { background: var(--cr-green); border-color: var(--cr-green); color: #fff; }
 .cr-root .cr-lesson-node.cr-lesson-active .cr-node-face { border-color: var(--cr-blue); color: var(--cr-blue); }
+/* A lesson in progress: the ring fills with the share of its topics done. */
+.cr-root .cr-lesson-node.cr-lesson-progress .cr-node-face { border-color: transparent; background-origin: border-box; background-image: radial-gradient(closest-side, var(--background, #151515) calc(100% - 3.5px), transparent calc(100% - 2.5px)), conic-gradient(var(--cr-blue) calc(var(--cr-p, 0) * 1%), color-mix(in srgb, var(--cr-blue) 28%, transparent) 0); }
 .cr-root .cr-lesson-node.cr-lesson-skipped .cr-node-face { border-style: dashed; color: var(--muted-foreground, #888); }
 .cr-root .cr-node-next .cr-node-face { border-color: var(--cr-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cr-blue) 30%, transparent); }
 .cr-root .cr-node-picked .cr-node-face { outline: 2px solid var(--foreground, #888); outline-offset: 2px; }
