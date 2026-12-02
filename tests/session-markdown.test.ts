@@ -128,6 +128,43 @@ describe("messageMarkdown", () => {
 		assert.match(free, /The learner answered: because/);
 	});
 
+	it("ask blocks print the selected options' labels (OptionAnswer objects), never [object Object]", () => {
+		const chosen = messageMarkdown(
+			result("r1", "a1", "ask_user_question", {
+				kind: "ask",
+				questionText: "Which topics?",
+				dontKnow: false,
+				answers: [
+					{ label: "Linear maps", value: "linear-maps", index: 1 },
+					{ label: "Eigenvalues", value: "eigen", index: 3 },
+				],
+				other: "and determinants",
+				thinking: "I skipped the middle one on purpose",
+			}),
+			"r1",
+		)!;
+		assert.match(chosen, /The learner chose: Linear maps, Eigenvalues, and determinants$/m);
+		assert.ok(!chosen.includes("[object Object]"));
+		assert.match(chosen, /\*\(his thinking: I skipped the middle one on purpose\)\*/);
+		// A label-less entry falls back to its value; junk entries print nothing.
+		const odd = messageMarkdown(
+			result("r2", "a2", "ask_user_question", { questionText: "Pick", answers: [{ value: "raw-value", index: 1 }, null, 7, "legacy"] }),
+			"r2",
+		)!;
+		assert.match(odd, /The learner chose: raw-value, legacy$/m);
+	});
+
+	it("the learner's thinking exports from `thinking`, falling back to the deprecated `note`", () => {
+		const quiz = (details: Record<string, unknown>) =>
+			messageMarkdown(result("r1", "q1", "quiz", { questionText: "Q?", correct: true, dontKnow: false, ...details }), "r1")!;
+		assert.match(quiz({ thinking: "new field" }), /\*\(his thinking: new field\)\*/);
+		assert.match(quiz({ note: "old field" }), /\*\(his thinking: old field\)\*/);
+		assert.match(quiz({ thinking: "new wins", note: "old loses" }), /\*\(his thinking: new wins\)\*/);
+		assert.ok(!quiz({ thinking: "new wins", note: "old loses" }).includes("old loses"));
+		assert.ok(!quiz({}).includes("his thinking"));
+		assert.ok(!quiz({ thinking: "   " }).includes("his thinking"));
+	});
+
 	it("other clean tool results: one line; failed calls and markers: nothing", () => {
 		assert.equal(messageMarkdown(result("r1", "j1", "research", { brief: "long" }), "r1"), "### Tool · r1\n\n*research result delivered*");
 		assert.equal(messageMarkdown(result("r2", "j2", "research", {}, true), "r2"), null, "a failed call is retry context");

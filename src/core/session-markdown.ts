@@ -73,6 +73,17 @@ function outcomeLabel(outcome: string): string {
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+/** A selected option's printable label. Answers are OptionAnswer objects
+ *  ({label, value, index}); legacy records stored the bare label string.
+ *  Anything else prints nothing rather than "[object Object]". */
+function optionAnswerLabel(answer: unknown): string[] {
+	if (typeof answer === "string") return answer.trim() ? [answer.trim()] : [];
+	if (!answer || typeof answer !== "object") return [];
+	const { label, value } = answer as { label?: unknown; value?: unknown };
+	const text = typeof label === "string" && label.trim() ? label : typeof value === "string" ? value : "";
+	return text.trim() ? [text.trim()] : [];
+}
+
 /** One tool result's learner-visible outcome, rendered as body lines. */
 function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: string[] } {
 	const pluginAnswer = readPluginQuestionAnswer(result.details);
@@ -95,13 +106,18 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 				questionText: string;
 				correct: boolean;
 				dontKnow: boolean;
+				thinking: string;
 				note: string;
 				text: string;
-				answers: string[];
+				/** OptionAnswer objects today; plain strings on legacy records. */
+				answers: unknown[];
 				other: string;
 				dismissed: boolean;
 		  }>
 		| undefined;
+	// `thinking` replaced the deprecated `note` (question-core.ts); old
+	// records still carry `note`, so read `thinking ?? note`.
+	const thinking = [out?.thinking, out?.note].find((value): value is string => typeof value === "string" && value.trim() !== "");
 
 	if (
 		result.toolName === "quiz" ||
@@ -124,7 +140,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		else if (out?.correct === true) body.push("The learner answered correctly.");
 		else if (out?.correct === false) body.push("The learner answered incorrectly.");
 		else if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered in his own words: ${out.text.trim()}`);
-		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
+		if (thinking !== undefined) body.push(`*(his thinking: ${thinking})*`);
 		return { heading, body };
 	}
 
@@ -159,13 +175,13 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
 		const body = [`**Q:** ${question}`];
 		const chosen = [
-			...(Array.isArray(out?.answers) ? out!.answers! : []),
+			...(Array.isArray(out?.answers) ? out!.answers!.flatMap(optionAnswerLabel) : []),
 			...(typeof out?.other === "string" && out.other.trim() ? [out.other.trim()] : []),
 		];
 		if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered: ${out.text.trim()}`);
 		else if (chosen.length > 0) body.push(`The learner chose: ${chosen.join(", ")}`);
 		else if (out?.dismissed === true) body.push("The learner skipped this question.");
-		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
+		if (thinking !== undefined) body.push(`*(his thinking: ${thinking})*`);
 		return { heading: "Question", body };
 	}
 
