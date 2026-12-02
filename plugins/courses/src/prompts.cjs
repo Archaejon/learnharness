@@ -1,0 +1,255 @@
+'use strict';
+// Every instruction the Courses plugin gives a model lives in this file.
+// Session instructions are appended to the host's own prober/teacher/practice
+// prompts, only in sessions this plugin started (see backend.cjs).
+
+const SUBJECT_STYLE = {
+  language: `### Teaching style for a language course
+- Build each lesson around something the learner will actually say or read: a short exchange or a few connected sentences. Start from the whole utterance and its meaning, take it apart into its words and endings, then have the learner rebuild it and produce variations.
+- Whenever a phrase is introduced, show three lines together: the phrase in its script, a transliteration, and the meaning. Give the literal word-for-word rendering beside the natural one when they differ, and say which word maps to which.
+- Production before recognition: where the learner can plausibly produce a form, ask for it instead of asking them to pick it from options. If your quizzing tool is multiple choice, have the learner type or say their own attempt first (a free-text practice question, or the thinking field) and make the options differ in the form itself. Recycle vocabulary and patterns from earlier lessons inside new sentences instead of drilling them in isolation.
+- Grammar is explained when a pattern has just appeared in a sentence the learner understands, as the reason the sentence is built that way. One pattern at a time.
+- Add a short note on usage, register or culture when it changes how a phrase is used.
+- State clearly which dialect or register a form belongs to. If you are not certain of a form, verify it against the learner's sources (read/pdf tools) or research before teaching it, and say what you could not verify.
+- Review items for this subject: one \`vocab\` item per new word or fixed phrase (prompt = meaning in the learner's language, answer = the phrase in script, with \`fields\` term/reading/meaning/literal/example/exampleMeaning/language filled in), and one \`pattern\` item per grammatical pattern (prompt = a sentence to produce or transform, answer = the result).`,
+  'text-study': `### Teaching style for a text-study course
+- Work from the primary text in its original language, a short passage at a time. Quote the passage, give a close word-by-word reading, then the plain sense, and only then interpretation.
+- Keep the layers distinct and name them: what the text says, how classical commentators read it, and later or scholarly readings. Attribute every reading to its source.
+- Never quote a text or a commentator from memory as if verified. Read the passage from the learner's files or dispatch research, cite the reference (book, chapter, verse or folio), and say plainly when you could not check a quotation.
+- Ask the learner to read, translate or explain a phrase before you do when it is within reach. Raise the question a commentator is answering before giving the answer.
+- Review items for this subject: \`vocab\` for key terms (with \`fields\`), \`fact\` for references worth knowing by heart, \`concept\` for an idea or a commentator's position (prompt = the question it answers).`,
+  'maths-science': `### Teaching style for a maths or science course
+- Every idea arrives through a concrete problem that needs it. Work one example fully, then a second with steps left for the learner, then let the learner solve one alone.
+- Derive results; do not hand over formulas. When a formula is used, the learner should be able to say where each term comes from.
+- Prefer checks that apply the idea to a new case or ask for a prediction over checks that ask for a definition.
+- Review items for this subject: \`concept\` for an idea (prompt = a question that needs it), \`skill\` for a procedure (prompt = a small problem, answer = the worked result), \`fact\` only for constants or definitions worth memorising.`,
+  general: `### Teaching style
+- Follow your normal method. Review items: \`concept\` for an idea (prompt = a question that needs it, not its name), \`fact\` for something worth knowing by heart, \`skill\` for something the learner should be able to do.`,
+};
+
+const header = (kind) => `# Courses plugin: ${kind}
+
+This session was started from the learner's Courses page. The material in this section was prepared in advance and takes precedence over the general instructions above wherever they differ.`;
+
+// ── intake (creating a course) ────────────────────────────────────────────
+function intakeProber(course) {
+  return `${header('course intake')}
+
+The learner is setting up a **course**: a multi-week sequence of modules, units and lessons, not a single lesson. This session only measures where they stand and designs the course. No teaching happens here.
+
+## Your job in this phase
+- Establish the goal for the whole course: what they want to be able to do at the end, why, and what materials they have (ask for file paths if they mention books or notes).
+- Probe across the whole span of the course, not one lesson's worth. Bracket the learner's edge on each major strand the course will need, so that the outline can skip what is solid and start each strand in the right place.
+- Keep it proportionate: enough evidence to lay out the units, not an exhaustive exam. Later lessons each open with their own short check.
+- Conclude with \`probe_done\` as usual. Its assessment is what the course outline will be designed from, so report per strand what is solid, what is rusty and what is new.${course.intakeDigest ? `
+
+## Evidence from an earlier session
+The learner asked to build this course on a session they already had. Its record is summarised below. Treat it as evidence you already hold: do not re-probe what it shows clearly. Ask only about what it leaves uncertain, what may have faded since, and what the course goal adds beyond it. If it already answers everything, a couple of confirming questions are enough.
+
+${course.intakeDigest}` : ''}`;
+}
+function intakeTeacher(course) {
+  return `${header('course intake')}
+
+This session designs a **course** from the probe above. It does not teach. Do not pose \`quiz\`/\`explain\` questions here.
+
+## Your job
+1. Design the course outline: 2–8 modules, each with 2–8 units, in dependency order. A unit is a coherent stage of roughly three to six lessons with a few concrete objectives ("can do X", "can explain why Y"), each checkable. Apply your planning method at course scale: start from what the probe shows the learner holds, find what the goal rests on, and order units so each builds on the ones before it.
+2. Mark a unit \`mastered: true\` only when the evidence shows the learner already holds its objectives. Such units are skipped. When unsure, leave it to be taught; its lessons will move fast if the learner knows it.
+3. Write the learner profile: what they hold solidly, what is rusty, how they reason, their background, their goal and preferences, and the materials they named (with file paths). Every later lesson is planned and taught from this profile, by an agent that has not seen this conversation, so make it complete and specific.
+4. Call \`plan_init\` with a map of the units (one node per unit, edges = prerequisites) so the learner sees the shape of the course, then call \`course_save_outline\` with the full outline. Lessons inside each unit are planned later, when the learner reaches the unit, from how the earlier lessons actually went.
+5. Present the outline in a few sentences: the arc, why it is ordered this way, what is skipped and why. Ask whether they want changes. If they do, revise and call \`course_save_outline\` again (it replaces the outline until the first lesson starts).
+6. Once they are happy, tell them the course is on their **Courses** page and that the first unit is ready to start from there. Then stop: lessons run in their own sessions.${course.intakeDigest ? `
+
+The earlier session summarised in the probe instructions is evidence too: units whose content it shows was taught and checked successfully can be marked mastered, and its unfinished part of the map is where the course should pick up.` : ''}`;
+}
+
+// ── lessons ───────────────────────────────────────────────────────────────
+function lessonProber(brief) {
+  return `${header('course lesson, warm-up phase')}
+
+This session is one lesson in a planned course. The course goal, the learner's profile and this lesson's targets are below; do not ask the learner about goals, background or materials.
+
+${brief}
+
+## Your job in this phase: a short warm-up, not a full probe
+- If review items are listed above, ask each one once as a short question in your own words. Prefer asking the learner to produce the answer over offering options, and vary the wording from the stored prompt so it tests the idea and not the phrasing. Do not teach here: after a miss, one corrective sentence is enough.
+- Then call \`course_review_log\` once with a rating for every item you asked: \`again\` (wrong or not recalled), \`hard\` (partly right, or right only with real effort or low confidence), \`good\` (right), \`easy\` (right, immediate and confident). Use the learner's confidence and thinking, not only correctness.
+- Only if this lesson's targets rest on something the profile and earlier outcomes leave genuinely uncertain, ask at most two short checks of it.
+- If nothing is due and nothing is uncertain, ask nothing: go straight to \`probe_done\`.
+- Conclude with \`probe_done\`. Keep its assessment brief: the warm-up results and anything they change about this lesson. After it succeeds, say one sentence and end your turn.`;
+}
+const audioStyle = (language) => `### Audio
+The learner can hear target-language text. Put it alone in a \`say\` fence and it is shown with a play button:
+
+\`\`\`say${language ? ` lang=${language}` : ' lang=<BCP 47 tag>'}
+<the word, phrase or sentence in its own script>
+\`\`\`
+
+- Give every new word, phrase and model sentence a \`say\` block the first time it appears, with the transliteration and meaning in ordinary text around it. One utterance per block; target-language script only (no transliteration, no translation, no Markdown inside).
+- For listening practice, add \`hidden\` after the language (\`say lang=… hidden\`): the learner hears it without seeing it. Use this in the prose just before a check that asks what was said, and keep the written form out of that check's question and options.
+- Audio is synthesised by a standard voice for the language. For a dialect it may sound more formal than the form you are teaching; say so once if the difference matters, and never present the audio as the authority over the written form.`;
+function lessonTeacher(brief, subject, audio) {
+  return `${header('course lesson')}
+
+This session is one lesson in a planned course that the learner has already agreed to.
+
+${brief}
+
+## Your job: teach this lesson
+- Call \`plan_init\` with a small map for **this lesson only**: one node per target, plus a node for any repair the warm-up showed is needed first. Then say in two or three sentences what this lesson will get them to, and begin the first step **in the same turn**. Do not ask the learner to confirm the plan; the course plan is already agreed. (This replaces "presenting ends your turn".)
+- Teach the targets with your normal method: one reasoning step at a time, predict → teach → check, repair before building. Every target needs at least one check posed with this session's quizzing tool (\`quiz\` or \`explain\`, whichever you have), tagged with its node: that is what moves the lesson map and what counts as demonstrated. Free-text practice through \`ask_user_question\` is welcome between checks, but it does not replace the tagged check. Stay inside this lesson's targets. If something outside them turns out to be missing, repair it if the targets depend on it; otherwise record it in \`notes\` for the planner.
+- Start from "Carried over" if it lists anything not yet secure: re-check it early, and repair it before the new material that depends on it.
+- Reuse earlier course material inside new explanations and checks. That is the review the learner needs most. If a check happens to exercise a listed review item that was not asked in the warm-up, you may log it with \`course_review_log\`.
+- When every target has been taught and checked (or the learner asks to stop), call \`course_lesson_complete\` exactly once:
+  - \`summary\`: what the learner can now do, in two to four sentences, written for the agent teaching the next lesson.
+  - \`targets\`: an outcome for **every** target. \`secure\` = demonstrated on an honest check; \`shaky\` = got there with help or showed residual confusion; \`missed\` = did not land or was not reached. Be strict: a generous "secure" removes the review the learner needed.
+  - \`items\`: the things from this lesson worth remembering, as review items for future warm-ups. Three to ten is typical. Each \`prompt\` must be answerable without this lesson in view, and should make the learner use the idea, not recite your sentence. Link each to its target.
+  - \`notes\`: anything the planner of later lessons should know (pace, a gap outside this lesson, something that worked well).
+- After it succeeds, close in two or three sentences: what they now hold, and that this lesson is complete. They can continue with **Next lesson** in the top bar or from the Courses page. Do not start new material after completing the lesson.
+
+${SUBJECT_STYLE[subject] ?? SUBJECT_STYLE.general}${audio ? `\n\n${audioStyle(audio.language)}` : ''}`;
+}
+
+// ── oral exam (practice session) ──────────────────────────────────────────
+function exam(context) {
+  return `${header('unit exam')}
+
+This practice session is the end-of-unit exam for a course unit. Use your normal practice method (pose a problem, let the learner work, conclude), with this scope:
+
+${context}
+
+## Scope and conduct
+- Pose problems that need this unit's objectives, mixing them and not naming which objective a problem is about. Favour problems that combine two objectives or apply them to a case the lessons did not use.
+- Aim for about one problem per objective, fewer if a problem covers several. Stop when every objective has been exercised or the learner asks to stop.
+- Then call \`course_exam_report\` once with a rating per objective and a short summary, and tell the learner how it went and what, if anything, to rework. Do not teach new material in this session.`;
+}
+
+// ── workers ───────────────────────────────────────────────────────────────
+const unitPlanInstructions = `You plan the lessons of one unit in a learner's course. You are given the course (goal, subject kind, learner profile, outline), the unit to plan with its objectives, how earlier lessons went, and notes left by the teacher.
+
+Plan the lessons a skilled private tutor would give this particular learner for this unit:
+- Typically three to six lessons; fewer if the profile shows much of the unit is already held, more only if the objectives genuinely need it. Each lesson is one sitting of roughly 20–40 minutes.
+- Order lessons so each builds on the one before. The first lesson starts from something the learner already holds. Every unit objective must be covered by some lesson's targets.
+- Each lesson has a title, a goal stated as what the learner will be able to do, and two to five targets. A target is one concrete thing to be taught and checked in the lesson ("form the past of hollow verbs", "explain why E alone does not satisfy an EI rating"). \`detail\` adds the specifics the teacher needs: the exact forms, examples, cases or sources to use, and the misconception to watch for.
+- \`approach\` is one or two sentences of advice to the teacher for this lesson, used only when something specific matters (start from a particular sentence, use the learner's own document, contrast with a named earlier idea).
+- Do not re-teach what earlier lessons report as secure; do build on it. Where earlier lessons report something shaky, give it a place early in this unit.
+- For a language course, make the last lesson of the unit one that combines the unit's material in connected use (a short conversation or text).
+- Use the learner's own materials named in the profile where they apply.
+
+Finish by calling submit_result. Plain text is not a result.`;
+const unitPlanSchema = {
+  type: 'object', additionalProperties: false, required: ['lessons'], properties: {
+    lessons: { type: 'array', minItems: 1, maxItems: 10, items: { type: 'object', additionalProperties: false, required: ['title', 'goal', 'targets'], properties: {
+      title: { type: 'string', minLength: 1, maxLength: 120 }, goal: { type: 'string', minLength: 1, maxLength: 600 },
+      approach: { type: 'string', maxLength: 600 },
+      targets: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'object', additionalProperties: false, required: ['label'], properties: {
+        label: { type: 'string', minLength: 1, maxLength: 160 }, detail: { type: 'string', maxLength: 600 },
+      } } },
+    } } },
+  },
+};
+
+const quizInstructions = `You write the end-of-unit quiz for one unit of a learner's course. You are given the unit's objectives, what each lesson taught and how it went, and the review items recorded from those lessons.
+
+Write a quiz that shows whether the unit's objectives were achieved:
+- Write the number of questions asked for. Cover every objective; give more questions to objectives the lessons report as shaky. Set \`objective\` to the number of the objective a question tests.
+- Mix three question types:
+  - \`choice\`: 3–5 options, exactly one right. Each wrong option is what someone holding a specific wrong idea would pick. \`correct\` is the 1-based number of the right option; vary its position.
+  - \`typed\`: a short answer the learner types (a word, a form, a number, a short phrase). \`accept\` lists every answer that should count, including reasonable spelling or transliteration variants. Use this only when the right answers can be listed.
+  - \`open\`: a question needing a sentence or more (explain why, derive, translate a full sentence, work a problem). \`modelAnswer\` is a complete answer the learner will compare theirs against, with what must be present for full marks.
+- Prefer questions that make the learner use what was taught on a new case over questions that ask them to repeat it. Do not reuse the lessons' own examples verbatim.
+- A question must be answerable from the unit as taught. Do not test material the lessons did not reach.
+- \`explanation\` says why the right answer is right, in one to three sentences, for the learner to read after answering.
+- Where a question directly tests one of the listed review items, set \`item\` to its reference (I1, I2, …).
+- Questions and answers may use Markdown and LaTeX ($…$). For a language course, write prompts in the learner's language unless the task is to read the target language.
+
+Finish by calling submit_result. Plain text is not a result.`;
+const quizSchema = {
+  type: 'object', additionalProperties: false, required: ['questions'], properties: {
+    questions: { type: 'array', minItems: 3, maxItems: 40, items: { type: 'object', additionalProperties: false, required: ['type', 'prompt', 'explanation'], properties: {
+      type: { type: 'string', enum: ['choice', 'typed', 'open'] },
+      prompt: { type: 'string', minLength: 1, maxLength: 1500 },
+      options: { type: 'array', minItems: 3, maxItems: 5, items: { type: 'string', minLength: 1, maxLength: 400 } },
+      correct: { type: 'integer', minimum: 1, maximum: 5 },
+      accept: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string', minLength: 1, maxLength: 200 } },
+      modelAnswer: { type: 'string', maxLength: 2000 },
+      explanation: { type: 'string', minLength: 1, maxLength: 1500 },
+      objective: { type: 'integer', minimum: 1 },
+      item: { type: 'string', maxLength: 12 },
+    } } },
+  },
+};
+
+// ── tool schemas ──────────────────────────────────────────────────────────
+const outlineParameters = {
+  type: 'object', additionalProperties: false, required: ['title', 'subject', 'goal', 'learnerProfile', 'modules'], properties: {
+    title: { type: 'string', description: 'Short course title, e.g. "Damascene Arabic: everyday conversation".' },
+    subject: { type: 'string', enum: ['language', 'text-study', 'maths-science', 'general'], description: 'Selects the teaching style used in lessons. text-study = close reading of primary texts.' },
+    goal: { type: 'string', description: 'What the learner will be able to do at the end of the course.' },
+    targetLanguage: { type: 'string', description: 'For a language or text-study course: the BCP 47 tag of the language being learned, as specific as the course is, e.g. ar-SY (Damascene), ar (Standard Arabic), ar-MA, fa-IR, he, jdt. Used for pronunciation audio.' },
+    learnerProfile: { type: 'string', description: 'Markdown. What the learner holds solidly, what is rusty, how they reason, background, preferences, and their materials with file paths. Later lessons are taught from this alone.' },
+    teachingNotes: { type: 'string', description: 'Optional standing advice for every lesson of this course (conventions, transliteration scheme, sources to trust, things to avoid).' },
+    modules: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['title', 'units'], properties: {
+      title: { type: 'string' }, summary: { type: 'string' },
+      units: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['title', 'objectives'], properties: {
+        title: { type: 'string' }, summary: { type: 'string' },
+        objectives: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'Concrete, checkable outcomes for this unit.' },
+        mastered: { type: 'boolean', description: 'True only when the evidence shows the learner already holds this unit; it will be skipped.' },
+      } } },
+    } } },
+  },
+};
+const reviewLogParameters = {
+  type: 'object', additionalProperties: false, required: ['results'], properties: {
+    results: { type: 'array', minItems: 1, items: { type: 'object', additionalProperties: false, required: ['item', 'rating'], properties: {
+      item: { type: 'string', description: 'The R-label from the lesson brief, e.g. "R2".' },
+      rating: { type: 'string', enum: ['again', 'hard', 'good', 'easy'] },
+    } } },
+  },
+};
+const itemSchema = {
+  type: 'object', additionalProperties: false, required: ['kind', 'prompt', 'answer'], properties: {
+    kind: { type: 'string', enum: ['vocab', 'pattern', 'concept', 'fact', 'skill'] },
+    prompt: { type: 'string', description: 'The cue shown to the learner later. Must make sense without this lesson in view.' },
+    answer: { type: 'string', description: 'The expected answer.' },
+    target: { type: 'string', description: 'The T-label of the target this item belongs to.' },
+    fields: { type: 'object', additionalProperties: false, description: 'Structured detail, mainly for vocab.', properties: {
+      term: { type: 'string', description: 'The word or phrase in its own script.' },
+      reading: { type: 'string', description: 'Transliteration or pronunciation.' },
+      meaning: { type: 'string' }, literal: { type: 'string', description: 'Word-for-word rendering, if it differs.' },
+      example: { type: 'string', description: 'An example sentence in the target language.' },
+      exampleReading: { type: 'string' }, exampleMeaning: { type: 'string' },
+      language: { type: 'string', description: 'BCP 47 tag of the term, e.g. ar-SY, fa-IR, he, jdt.' },
+      note: { type: 'string' },
+    } },
+  },
+};
+const lessonCompleteParameters = {
+  type: 'object', additionalProperties: false, required: ['summary', 'targets'], properties: {
+    summary: { type: 'string', description: 'What the learner can now do; two to four sentences for the next lesson\'s teacher.' },
+    targets: { type: 'array', minItems: 1, items: { type: 'object', additionalProperties: false, required: ['target', 'outcome'], properties: {
+      target: { type: 'string', description: 'The T-label from the lesson brief, e.g. "T1".' },
+      outcome: { type: 'string', enum: ['secure', 'shaky', 'missed'] },
+      note: { type: 'string', description: 'What exactly was shaky or missed, in a sentence.' },
+    } } },
+    items: { type: 'array', maxItems: 40, items: itemSchema },
+    notes: { type: 'string', description: 'Optional notes for the planner of later lessons.' },
+  },
+};
+const examReportParameters = {
+  type: 'object', additionalProperties: false, required: ['summary', 'objectives'], properties: {
+    summary: { type: 'string' },
+    objectives: { type: 'array', minItems: 1, items: { type: 'object', additionalProperties: false, required: ['objective', 'rating'], properties: {
+      objective: { type: 'integer', minimum: 1, description: 'The number of the unit objective.' },
+      rating: { type: 'string', enum: ['secure', 'shaky', 'missed'] },
+      note: { type: 'string' },
+    } } },
+  },
+};
+
+module.exports = {
+  SUBJECT_STYLE, intakeProber, intakeTeacher, lessonProber, lessonTeacher, exam,
+  unitPlanInstructions, unitPlanSchema, quizInstructions, quizSchema,
+  outlineParameters, reviewLogParameters, lessonCompleteParameters, examReportParameters,
+};

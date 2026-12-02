@@ -1,0 +1,156 @@
+'use strict';
+// The standalone review trainer: which item comes next, how it is shown, and how
+// a self-rating moves its schedule. Pure logic over the plugin state.
+const scheduler = require('./scheduler.cjs');
+const { normalizeAnswer } = require('./answers.cjs');
+
+const LEARN_AHEAD = 20 * 60000; // show a pending learning step up to 20 minutes early when nothing else is left
+const MODES = ['recall', 'recognition', 'production', 'listening'];
+const fail = (message) => { throw new Error(message); };
+const trainerSettings = (s) => ({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart });
+
+/** Language tags the configured voice set can speak; null means "any". */
+function canSpeak(tts, language) {
+  if (!tts || tts.provider === 'off') return false;
+  if (tts.provider === 'browser' || tts.provider === 'openai' || tts.provider === 'elevenlabs') return true;
+  return !!voiceFor(tts, language);
+}
+const AZURE_DEFAULT_VOICES = {
+  'ar-sy': 'ar-SY-AmanyNeural', 'ar-ma': 'ar-MA-MounaNeural', 'ar-eg': 'ar-EG-SalmaNeural', 'ar-lb': 'ar-LB-LaylaNeural', 'ar-jo': 'ar-JO-SanaNeural', 'ar-sa': 'ar-SA-ZariyahNeural', ar: 'ar-SA-ZariyahNeural',
+  'fa-ir': 'fa-IR-DilaraNeural', fa: 'fa-IR-DilaraNeural', 'he-il': 'he-IL-HilaNeural', he: 'he-IL-HilaNeural',
+  'en-gb': 'en-GB-SoniaNeural', 'en-us': 'en-US-JennyNeural', en: 'en-GB-SoniaNeural',
+  'ru-ru': 'ru-RU-SvetlanaNeural', ru: 'ru-RU-SvetlanaNeural', 'az-az': 'az-AZ-BanuNeural', az: 'az-AZ-BanuNeural',
+  'fr-fr': 'fr-FR-DeniseNeural', fr: 'fr-FR-DeniseNeural', 'de-de': 'de-DE-KatjaNeural', de: 'de-DE-KatjaNeural', 'es-es': 'es-ES-ElviraNeural', es: 'es-ES-ElviraNeural',
+  'tr-tr': 'tr-TR-EmelNeural', tr: 'tr-TR-EmelNeural', 'el-gr': 'el-GR-AthinaNeural', el: 'el-GR-AthinaNeural',
+};
+/** The learner's own choice for a language wins; then the exact tag; then its base language. */
+function voiceFor(tts, language) {
+  const tag = String(language || '').trim().toLowerCase();
+  if (!tag) return null;
+  const overrides = Object.fromEntries(Object.entries(tts?.voices ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+  const base = tag.split('-')[0];
+  return overrides[tag] || overrides[base] || (tts?.provider === 'azure' ? AZURE_DEFAULT_VOICES[tag] || AZURE_DEFAULT_VOICES[base] || null : null);
+}
+
+function modesFor(item, tts) {
+  const f = item.fields;
+  if (item.kind === 'vocab' && f?.term && (f.meaning || item.prompt)) {
+    return ['recognition', 'production', ...(canSpeak(tts, f.language) ? ['listening'] : [])];
+  }
+  return ['recall'];
+}
+// Like Flashcards' cue choice: weaker and untried routes are favoured, never exclusive.
+function chooseMode(item, modes, random = Math.random) {
+  const weight = (mode) => ({ 1: 4, 2: 3, 3: 2, 4: 1 }[item.modes?.[mode]] ?? 3);
+  const total = modes.reduce((sum, mode) => sum + weight(mode), 0);
+  let target = random() * total;
+  for (const mode of modes) { target -= weight(mode); if (target < 0) return mode; }
+  return modes[modes.length - 1];
+}
+function vocabBack(item) {
+  const f = item.fields ?? {}, lines = [];
+  lines.push(`**${f.term ?? item.answer}**${f.reading ? `  ·  *${f.reading}*` : ''}`);
+  lines.push(f.meaning ?? item.prompt);
+  if (f.literal) lines.push(`Literally: ${f.literal}`);
+  if (f.example) lines.push(['> ' + f.example, f.exampleReading ? `> *${f.exampleReading}*` : null, f.exampleMeaning ? `> ${f.exampleMeaning}` : null].filter(Boolean).join('\n'));
+  if (f.note) lines.push(f.note);
+  return lines.join('\n\n');
+}
+function intervalText(schedule, now) {
+  const ms = schedule.due - now;
+  if (ms < 60000) return '<1m';
+  if (ms < 3600000) return `${Math.round(ms / 60000)}m`;
+  if (ms < 86400000) return `${Math.round(ms / 3600000)}h`;
+  const days = Math.round(ms / 86400000);
+  return days < 31 ? `${days}d` : days < 365 ? `${(days / 30).toFixed(1).replace(/\.0$/, '')}mo` : `${(days / 365).toFixed(1).replace(/\.0$/, '')}y`;
+}
+function buildCard(state, item, now, random) {
+  const tts = state.settings.tts, f = item.fields ?? {};
+  const mode = chooseMode(item, modesFor(item, tts), random);
+  const audio = f.term && canSpeak(tts, f.language) ? { text: f.term, language: f.language } : null;
+  const exampleAudio = f.example && canSpeak(tts, f.language) ? { text: f.example, language: f.language } : null;
+  const preview = scheduler.preview(item.schedule, now, trainerSettings(state.settings));
+  const card = {
+    itemId: item.id, courseId: item.courseId, kind: item.kind, mode, isNew: item.schedule.state === 0,
+    intervals: Object.fromEntries(Object.entries(preview).map(([rating, next]) => [rating, intervalText(next, now)])),
+  };
+  if (mode === 'recall') return { ...card, front: { text: item.prompt }, back: { text: item.answer, audio } };
+  const back = { text: vocabBack(item), audio, exampleAudio };
+  if (mode === 'recognition') return { ...card, front: { text: f.term, large: true, language: f.language, instruction: 'What does this mean?' }, back };
+  if (mode === 'listening') return { ...card, front: { audio, instruction: 'Listen. What does it mean?' }, back };
+  return { ...card, front: { text: f.meaning ?? item.prompt, instruction: 'Say or type it.' }, back, typed: { accept: [f.term, f.reading].filter(Boolean), language: f.language } };
+}
+
+function scopeItems(state, scope) {
+  const archived = new Set(state.courses.filter(c => c.archived).map(c => c.id));
+  const known = new Set(state.courses.map(c => c.id));
+  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId));
+}
+function newToday(state, now) {
+  const { start, end } = scheduler.dayBounds(now, state.settings.dayStart);
+  return state.reviews.filter(r => r.introduced && r.at >= start && r.at < end).length;
+}
+/** Buckets in presentation order: learning steps that are ready, due reviews, new items, then learning steps coming up. */
+function queue(state, scope, now) {
+  const items = scopeItems(state, scope);
+  const learning = items.filter(i => i.schedule.state === 1 || i.schedule.state === 3).sort((a, b) => a.schedule.due - b.schedule.due);
+  const ready = learning.filter(i => i.schedule.due <= now);
+  const ahead = learning.filter(i => i.schedule.due > now && i.schedule.due <= now + LEARN_AHEAD);
+  const review = items.filter(i => i.schedule.state === 2 && scheduler.isDue(i.schedule, now, state.settings.dayStart)).sort((a, b) => a.schedule.due - b.schedule.due || a.createdAt - b.createdAt);
+  const allowance = Math.max(0, state.settings.newPerDay - newToday(state, now));
+  const fresh = items.filter(i => i.schedule.state === 0).sort((a, b) => a.createdAt - b.createdAt).slice(0, allowance);
+  return { ready, review, fresh, ahead, later: learning.filter(i => i.schedule.due > now + LEARN_AHEAD) };
+}
+function nextCard(state, scope, now, random = Math.random) {
+  const q = queue(state, scope, now);
+  const item = q.ready[0] ?? q.review[0] ?? q.fresh[0] ?? q.ahead[0] ?? null;
+  const counts = { learning: q.ready.length + q.ahead.length, review: q.review.length, new: q.fresh.length };
+  const upcoming = [...q.ahead, ...q.later].map(i => i.schedule.due).sort((a, b) => a - b)[0] ?? null;
+  return { card: item ? buildCard(state, item, now, random) : null, counts, total: counts.learning + counts.review + counts.new, nextDueAt: item ? null : upcoming };
+}
+function rateCard(state, input, now) {
+  const item = Object.hasOwn(state.items, input.itemId) ? state.items[input.itemId] : fail('That review item no longer exists.');
+  if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 4) fail('Rate the card Again, Hard, Good or Easy.');
+  if (!MODES.includes(input.mode)) fail('Unknown card type.');
+  if (item.suspended) fail('That review item is suspended.');
+  const introduced = item.schedule.state === 0;
+  item.schedule = scheduler.rate(item.schedule, input.rating, now, trainerSettings(state.settings));
+  item.latestRating = input.rating;
+  item.modes = { ...(item.modes ?? {}), [input.mode]: input.rating };
+  state.reviews.push({ at: now, itemId: item.id, rating: input.rating, source: 'trainer', mode: input.mode, ...(introduced ? { introduced: true } : {}) });
+  return item;
+}
+
+function statistics(state, scope, now) {
+  const items = scopeItems(state, scope), ids = new Set(items.map(i => i.id));
+  const states = { new: 0, learning: 0, review: 0, relearning: 0 };
+  for (const i of items) states[['new', 'learning', 'review', 'relearning'][i.schedule.state]]++;
+  const { start } = scheduler.dayBounds(now, state.settings.dayStart);
+  const activity = Array.from({ length: 14 }, (_, k) => ({ day: scheduler.studyDay(start - (13 - k) * 86400000 + 3600000, state.settings.dayStart), count: 0 }));
+  const byDay = new Map(activity.map(a => [a.day, a]));
+  for (const r of state.reviews) { if (!ids.has(r.itemId) || r.source === 'taught') continue; const slot = byDay.get(scheduler.studyDay(r.at, state.settings.dayStart)); if (slot) slot.count++; }
+  const q = queue(state, scope, now);
+  return { total: items.length, states, dueNow: q.ready.length + q.review.length, newAvailable: q.fresh.length, activity };
+}
+
+// ── importing vocabulary ──────────────────────────────────────────────────
+/** One entry per line: term, meaning, then optionally reading, example, example meaning.
+ * Columns are separated by a tab, or by " | " / ";" when the line has no tab. */
+function parseImport(text, language) {
+  if (typeof text !== 'string' || !text.trim()) fail('Paste at least one line.');
+  const rows = [], problems = [];
+  for (const [index, raw] of text.split(/\r?\n/).entries()) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const cells = (line.includes('\t') ? line.split('\t') : line.includes(' | ') ? line.split(' | ') : line.split(';')).map(c => c.trim());
+    const [term, meaning, reading, example, exampleMeaning] = cells;
+    if (!term || !meaning) { problems.push(`Line ${index + 1}: needs a term and a meaning.`); continue; }
+    rows.push({ kind: 'vocab', prompt: meaning, answer: term, fields: { term, meaning, ...(reading ? { reading } : {}), ...(example ? { example } : {}), ...(exampleMeaning ? { exampleMeaning } : {}), ...(language ? { language } : {}) } });
+  }
+  if (!rows.length) fail(problems[0] ?? 'No entries found.');
+  if (rows.length > 2000) fail('Import at most 2,000 entries at a time.');
+  return { rows, problems };
+}
+function duplicateKey(item) { return normalizeAnswer(item.fields?.term ?? item.answer); }
+
+module.exports = { MODES, LEARN_AHEAD, AZURE_DEFAULT_VOICES, trainerSettings, canSpeak, voiceFor, modesFor, chooseMode, buildCard, queue, nextCard, rateCard, statistics, parseImport, duplicateKey, vocabBack, intervalText };

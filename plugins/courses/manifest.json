@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "courses",
+  "name": "Courses",
+  "version": "0.1.0",
+  "minAppVersion": "0.7.0",
+  "description": "Structured courses: modules, units and lessons planned from what you know, with spaced review woven into lessons and a quiz per unit. Planning and quiz generation use your configured model and may incur cost.",
+  "main": "main.js",
+  "backend": "backend.cjs",
+  "styles": "styles.css"
+}

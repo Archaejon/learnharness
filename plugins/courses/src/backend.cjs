@@ -1,0 +1,642 @@
+'use strict';
+const { randomUUID } = require('node:crypto');
+const { openStore, defaults } = require('./store.cjs');
+const domain = require('./domain.cjs');
+const prompts = require('./prompts.cjs');
+const scheduler = require('./scheduler.cjs');
+const trainer = require('./trainer.cjs');
+const speech = require('./tts.cjs');
+
+const fail = (message) => { throw new Error(message); };
+const TERMINAL = ['succeeded', 'failed', 'cancelled', 'interrupted'];
+const toolText = (text, details) => ({ content: [{ type: 'text', text }], details: details ?? text });
+
+function validateSettings(patch, old) {
+  const allowed = new Set(Object.keys(defaults()));
+  for (const key of Object.keys(patch)) if (!allowed.has(key)) fail(`Unsupported setting: ${key}`);
+  const s = { ...old, ...patch };
+  // Speech settings are patched field by field, so one row can be saved alone.
+  if (patch.tts !== undefined) { if (!patch.tts || typeof patch.tts !== 'object' || Array.isArray(patch.tts)) fail('Invalid speech settings.'); s.tts = speech.validate(patch.tts, old.tts); }
+  if (!Number.isInteger(s.newPerDay) || s.newPerDay < 0 || s.newPerDay > 200) fail('New items per day must be a whole number from 0 to 200.');
+  if (!Number.isFinite(s.retention) || s.retention < 0.7 || s.retention > 0.99) fail('Desired retention must be between 70% and 99%.');
+  for (const key of ['learningSteps', 'relearningSteps']) {
+    if (!Array.isArray(s[key]) || !s[key].length || s[key].some((v, i, a) => !Number.isSafeInteger(v) || v < 1 || v >= 1440 || (i > 0 && v <= a[i - 1]))) fail('Use nonempty, increasing whole-minute steps shorter than one day.');
+  }
+  if (!Number.isInteger(s.dayStart) || s.dayStart < 0 || s.dayStart > 23) fail('Study-day start must be a whole hour from 0 to 23.');
+  if (!Number.isInteger(s.warmupItems) || s.warmupItems < 0 || s.warmupItems > 12) fail('Warm-up review items must be a whole number from 0 to 12.');
+  if (typeof s.autoPlan !== 'boolean') fail('Automatic planning must be on or off.');
+  if (!['strong', 'cheap'].includes(s.plannerSlot)) fail('The planning model must be the strong or cheap slot.');
+  if (!Number.isInteger(s.quizLength) || s.quizLength < 4 || s.quizLength > 30) fail('Quiz length must be a whole number from 4 to 30.');
+  if (!Number.isFinite(s.passMark) || s.passMark < 0.5 || s.passMark > 1) fail('The pass mark must be between 50% and 100%.');
+  return s;
+}
+
+// ── worker inputs ─────────────────────────────────────────────────────────
+function outlineLines(c, currentUnitId) {
+  const lines = [];
+  for (const [mi, m] of c.modules.entries()) {
+    lines.push(`- Module ${mi + 1}: ${m.title}${m.summary ? ` — ${m.summary}` : ''}`);
+    for (const [ui, u] of m.units.entries()) {
+      const status = domain.unitStatus(u);
+      lines.push(`  - Unit ${mi + 1}.${ui + 1}: ${u.title}${u.id === currentUnitId ? '  ← plan this unit' : status === 'mastered' ? '  (already held; skipped)' : status === 'complete' || status === 'quiz' ? '  (taught)' : ''}`);
+    }
+  }
+  return lines.join('\n');
+}
+function lessonReport(unit, lesson) {
+  if (!lesson.outcome) return null;
+  const weak = lesson.outcome.targets.filter(t => t.outcome !== 'secure').map(t => `${lesson.targets.find(x => x.id === t.targetId)?.label ?? 'target'} (${t.outcome}${t.note ? `: ${t.note}` : ''})`);
+  return `- [${unit.title} · ${lesson.title}] ${lesson.outcome.summary}${weak.length ? ` Not secure: ${weak.join('; ')}.` : ''}${lesson.outcome.notes ? ` Notes: ${lesson.outcome.notes}` : ''}`;
+}
+function planPrompt(state, unitId) {
+  const { course: c, module: m, unit } = domain.locateUnit(state, unitId);
+  const pos = domain.position(c, unit.id, null);
+  const earlier = [];
+  for (const { unit: u } of domain.units(c)) {
+    if (u.id === unit.id) break;
+    for (const l of u.lessons) { const r = lessonReport(u, l); if (r) earlier.push(r); }
+    const attempt = u.quiz.attempts.at(-1);
+    if (attempt) {
+      const lost = [...new Set(attempt.results.filter(r => r.score < 1).map(r => u.quiz.questions.find(q => q.id === r.questionId)?.objective).filter(Boolean))].map(n => u.objectives[n - 1]).filter(Boolean);
+      earlier.push(`- [${u.title} · unit quiz] ${Math.round(attempt.score * 100)}% (${attempt.passed ? 'passed' : 'not passed'}).${lost.length ? ` Lost marks on: ${lost.join('; ')}.` : ''}`);
+    }
+  }
+  const weakItems = domain.courseItems(state, c.id).filter(i => i.latestRating !== null && i.latestRating <= 2).slice(-15).map(i => `- [${i.kind}] ${i.prompt} ⇒ ${i.answer}`);
+  return [
+    `# Course: ${c.title}`, `Goal: ${c.goal}`, `Subject kind: ${c.subject}`,
+    `## Learner profile\n${c.profile}`,
+    ...(c.teachingNotes ? [`## Teaching notes\n${c.teachingNotes}`] : []),
+    `## Outline\n${outlineLines(c, unit.id)}`,
+    `# Unit to plan: ${pos.moduleIndex}.${pos.unitIndex} ${unit.title} (module “${m.title}”)`,
+    ...(unit.summary ? [unit.summary] : []),
+    `Objectives:\n${unit.objectives.map((o, i) => `${i + 1}. ${o}`).join('\n')}`,
+    earlier.length ? `# How earlier lessons went (oldest first)\n${earlier.slice(-10).join('\n')}` : '# How earlier lessons went\nNo lessons have been taught yet; this is the first unit to be taught.',
+    ...((c.notes ?? []).length ? [`# Notes left by the teacher\n${c.notes.slice(-8).map(n => `- ${n.text}`).join('\n')}`] : []),
+    ...(weakItems.length ? [`# Review items the learner is currently weak on\n${weakItems.join('\n')}`] : []),
+    'Plan the lessons for this unit and submit them.',
+  ].join('\n\n');
+}
+function quizInput(state, unitId) {
+  const { course: c, unit } = domain.locateUnit(state, unitId);
+  const items = Object.values(state.items).filter(i => i.unitId === unit.id && !i.suspended).slice(0, 60).map((item, i) => ({ ref: `I${i + 1}`, id: item.id }));
+  return { unitId, courseId: c.id, length: state.settings.quizLength, unit: { objectives: unit.objectives }, items };
+}
+function quizPrompt(state, input) {
+  const { course: c, module: m, unit } = domain.locateUnit(state, input.unitId);
+  const lessons = unit.lessons.filter(l => l.status === 'done').map(l => {
+    const outcomes = new Map((l.outcome?.targets ?? []).map(t => [t.targetId, t]));
+    return `### ${l.title}\nGoal: ${l.goal}\n${l.targets.map(t => `- ${t.label}${t.detail ? ` — ${t.detail}` : ''}${outcomes.get(t.id) ? ` [${outcomes.get(t.id).outcome}]` : ''}`).join('\n')}${l.outcome?.summary ? `\nOutcome: ${l.outcome.summary}` : ''}`;
+  });
+  const items = input.items.map(({ ref, id }) => { const i = state.items[id]; return `- ${ref} [${i.kind}] ${i.prompt} ⇒ ${i.answer}`; });
+  return [
+    `# Course: ${c.title}`, `Subject kind: ${c.subject}`, `Goal: ${c.goal}`,
+    `## Learner profile\n${c.profile}`,
+    ...(c.teachingNotes ? [`## Teaching notes\n${c.teachingNotes}`] : []),
+    `# Unit: ${unit.title} (module “${m.title}”)`,
+    `Objectives:\n${unit.objectives.map((o, i) => `${i + 1}. ${o}`).join('\n')}`,
+    `# Lessons taught\n${lessons.join('\n\n') || 'No lesson reports are available; write the quiz from the objectives.'}`,
+    ...(items.length ? [`# Review items recorded in this unit\n${items.join('\n')}`] : []),
+    `Write a quiz of ${input.length} questions and submit it.`,
+  ].join('\n\n');
+}
+function examContext(state, unitId) {
+  const { course: c, module: m, unit } = domain.locateUnit(state, unitId);
+  const lessons = unit.lessons.filter(l => l.outcome).map(l => `- ${l.title}: ${l.outcome.summary}`);
+  return [
+    `Course: ${c.title} (${c.subject}). Goal: ${c.goal}`,
+    `Unit: ${unit.title} (module “${m.title}”)`,
+    `### Learner profile\n${c.profile}`,
+    ...(c.teachingNotes ? [`### Teaching notes\n${c.teachingNotes}`] : []),
+    `### Unit objectives\n${unit.objectives.map((o, i) => `${i + 1}. ${o}`).join('\n')}`,
+    ...(lessons.length ? [`### What the lessons covered\n${lessons.join('\n')}`] : []),
+  ].join('\n\n');
+}
+
+function activate(ctx) {
+  if (!ctx.workers?.register || !ctx.learning?.listSessions || !ctx.inference?.catalog) fail('This app build does not provide the plugin capabilities required by Courses.');
+  const store = openStore(ctx.dataDirectory);
+  const tts = speech.createTts({ directory: ctx.dataDirectory, signal: ctx.signal, ...(ctx.fetch ? { fetch: ctx.fetch } : {}) });
+  const observers = new Map();
+  let disposed = false;
+  const alive = () => { if (disposed || ctx.signal.aborted) fail('Courses is disabled.'); };
+  const notify = () => { if (!disposed && !ctx.signal.aborted) { try { ctx.events.emit('changed'); } catch { /* notification only */ } } };
+  function change(update) { alive(); const result = store.change(update); notify(); return result; }
+  ctx.cleanup(() => { disposed = true; for (const off of observers.values()) off(); observers.clear(); });
+
+  // ── background work: unit plans and quizzes ──────────────────────────────
+  async function resolveModel(settings) {
+    const catalog = await ctx.inference.catalog(); alive();
+    const pin = catalog.slots?.[settings.plannerSlot];
+    if (!pin?.model) fail(`Configure the ${settings.plannerSlot} model slot in Settings → Agent → Models first.`);
+    if (!catalog.models.some(m => m.provider === pin.model.provider && m.id === pin.model.id)) fail('The selected planning model is unavailable. Choose a configured model.');
+    return { ...pin.model, ...(pin.thinkingLevel ? { thinkingLevel: pin.thinkingLevel } : {}) };
+  }
+  const job = (unit, kind) => kind === 'plan' ? unit.plan : unit.quiz;
+  const busyStatus = { plan: 'planning', quiz: 'generating' };
+  function settle(kind, unitId, requestId, task) {
+    if (disposed || ctx.signal.aborted) return;
+    try {
+      change(s => {
+        let located; try { located = domain.locateUnit(s, unitId); } catch { return; } // course deleted meanwhile
+        const { unit } = located, j = job(unit, kind);
+        if (j.status !== busyStatus[kind] || j.requestId !== requestId) return; // superseded or already applied
+        if (task.status !== 'succeeded') {
+          const reason = task.status === 'cancelled' ? 'was cancelled' : task.status === 'interrupted' ? 'was interrupted (the app closed or the plugin was disabled)' : `failed (${task.error?.message || task.error?.code || task.status})`;
+          j.status = 'failed'; j.error = `${kind === 'plan' ? 'Lesson planning' : 'Quiz generation'} ${reason}.`; delete j.requestId; delete j.taskId;
+          return;
+        }
+        try {
+          if (kind === 'plan') domain.applyUnitPlan(unit, task.result, Date.now());
+          else { domain.applyQuiz(unit, task.result, task.input, Date.now()); delete unit.quiz.requestId; delete unit.quiz.taskId; }
+        } catch (error) { j.status = 'failed'; j.error = `The result could not be used: ${error.message}`; delete j.requestId; delete j.taskId; }
+      });
+    } catch (error) { console.error('[courses] could not save a worker result:', error); }
+  }
+  function watch(kind, unitId, requestId, taskId) {
+    if (observers.has(taskId)) return;
+    let last = '';
+    observers.set(taskId, ctx.workers.subscribe(taskId, task => {
+      const current = `${task.status}:${task.turns}:${task.activity}`;
+      if (current !== last) { last = current; notify(); }
+    }));
+    ctx.workers.wait(taskId, ctx.signal).then(() => {
+      if (disposed || ctx.signal.aborted) return;
+      settle(kind, unitId, requestId, ctx.workers.get(taskId));
+      observers.get(taskId)?.(); observers.delete(taskId);
+    }).catch(error => { if (!disposed && !ctx.signal.aborted) console.error('[courses] worker wait failed:', error); });
+  }
+  async function startJob(kind, unitId, purpose) {
+    alive();
+    const before = domain.locateUnit(store.get(), unitId);
+    if (job(before.unit, kind).status === busyStatus[kind]) return;
+    if (kind === 'plan' && before.unit.lessons.some(l => l.status !== 'todo')) fail('Lessons in this unit have already started, so it cannot be planned again.');
+    if (kind === 'plan' && before.unit.mastered) fail('This unit is marked as already held. Include it in the course first.');
+    if (kind === 'quiz' && !before.unit.lessons.some(l => l.status === 'done')) fail('Finish at least one lesson in this unit before generating its quiz.');
+    const model = await resolveModel(store.get().settings);
+    const state = store.get();
+    const { unit } = domain.locateUnit(state, unitId);
+    if (job(unit, kind).status === busyStatus[kind]) return;
+    const requestId = randomUUID();
+    const input = kind === 'plan' ? { unitId } : quizInput(state, unitId);
+    const prompt = kind === 'plan' ? planPrompt(state, unitId) : quizPrompt(state, input);
+    // Durable intent first, so a restart can tell an interrupted job from none.
+    change(s => {
+      const u = domain.locateUnit(s, unitId).unit;
+      if (kind === 'plan') u.plan = { status: 'planning', requestId, startedAt: Date.now() };
+      else { u.quiz.status = 'generating'; u.quiz.requestId = requestId; delete u.quiz.error; }
+    });
+    try {
+      const task = ctx.workers.start(kind === 'plan' ? 'plan-unit-v1' : 'unit-quiz-v1', {
+        requestId, input, prompt, model, purpose, maxTurns: 6, timeoutMs: 900000, options: { timeoutMs: 420000 },
+      });
+      change(s => { job(domain.locateUnit(s, unitId).unit, kind).taskId = task.id; });
+      watch(kind, unitId, requestId, task.id);
+    } catch (error) {
+      change(s => { const j = job(domain.locateUnit(s, unitId).unit, kind); j.status = 'failed'; j.error = `Could not start: ${error.message}`; delete j.requestId; });
+      throw error;
+    }
+  }
+  /** Automatic follow-on work. Failures are recorded on the unit, never thrown at a model tool. */
+  function autoStart(kind, unitId) {
+    if (!store.get().settings.autoPlan) return;
+    startJob(kind, unitId, 'background').catch(error => {
+      try { change(s => { const j = job(domain.locateUnit(s, unitId).unit, kind); if (j.status !== busyStatus[kind]) { j.status = 'failed'; j.error = error.message; } }); } catch { /* unit gone */ }
+    });
+  }
+  function autoPlanNext(courseId) {
+    const c = store.get().courses.find(x => x.id === courseId); if (!c) return;
+    // Plan ahead while the learner takes the previous unit's quiz: the first
+    // unplanned unit after the units whose lessons are finished.
+    for (const { unit } of domain.units(c)) {
+      const status = domain.unitStatus(unit);
+      if (status === 'mastered' || status === 'complete' || status === 'quiz') continue;
+      if (status === 'unplanned' && unit.plan.status !== 'failed') autoStart('plan', unit.id);
+      return;
+    }
+  }
+  function reconcile() {
+    const tasks = ctx.workers.list();
+    for (const c of store.get().courses) for (const { unit } of domain.units(c)) for (const kind of ['plan', 'quiz']) {
+      const j = job(unit, kind);
+      if (j.status !== busyStatus[kind]) continue;
+      const task = tasks.find(t => t.requestId === j.requestId);
+      if (!task) change(s => { const x = job(domain.locateUnit(s, unit.id).unit, kind); x.status = 'failed'; x.error = `${kind === 'plan' ? 'Lesson planning' : 'Quiz generation'} was interrupted before it started.`; delete x.requestId; delete x.taskId; });
+      else if (TERMINAL.includes(task.status)) settle(kind, unit.id, j.requestId, task);
+      else watch(kind, unit.id, j.requestId, task.id);
+    }
+  }
+  ctx.cleanup(ctx.workers.register({ id: 'plan-unit-v1', instructions: prompts.unitPlanInstructions, resultSchema: prompts.unitPlanSchema, validateResult: domain.validateUnitPlan }));
+  ctx.cleanup(ctx.workers.register({ id: 'unit-quiz-v1', instructions: prompts.quizInstructions, resultSchema: prompts.quizSchema, validateResult: domain.validateQuiz }));
+  reconcile();
+
+  // ── session instructions and tools (only in sessions this plugin started) ──
+  // Lessons mention audio only when a voice can actually speak the course's language.
+  function audioFor(state, c) {
+    if (c.subject !== 'language' && c.subject !== 'text-study') return null;
+    return trainer.canSpeak(state.settings.tts, c.language) ? { language: c.language } : null;
+  }
+  function bound(chatId) {
+    const state = store.get(), binding = Object.hasOwn(state.bindings, chatId) ? state.bindings[chatId] : null;
+    if (!binding) return null;
+    const c = state.courses.find(x => x.id === binding.courseId);
+    return c ? { state, binding, course: c } : null;
+  }
+  ctx.cleanup(ctx.registerInstructions({
+    agents: ['prober', 'teacher', 'practice'],
+    text(context) {
+      const b = bound(context.chatId);
+      if (!b) return undefined;
+      if (b.binding.type === 'intake') return context.agent === 'prober' ? prompts.intakeProber(b.course) : context.agent === 'teacher' ? prompts.intakeTeacher(b.course) : undefined;
+      if (b.binding.type === 'lesson') {
+        let lesson; try { lesson = domain.locateLesson(b.state, b.binding.lessonId).lesson; } catch { return undefined; }
+        if (lesson.session?.chatId !== context.chatId) return undefined;
+        return context.agent === 'prober' ? prompts.lessonProber(lesson.session.brief) : context.agent === 'teacher' ? prompts.lessonTeacher(lesson.session.brief, b.course.subject, audioFor(b.state, b.course)) : undefined;
+      }
+      if (b.binding.type === 'exam' && context.agent === 'practice') {
+        let unit; try { unit = domain.locateUnit(b.state, b.binding.unitId).unit; } catch { return undefined; }
+        const exam = unit.exams?.[context.chatId];
+        return exam ? prompts.exam(exam.context) : undefined;
+      }
+      return undefined;
+    },
+  }));
+  const linked = (s, chatId) => Object.hasOwn(s.bindings, chatId) ? s.bindings[chatId] : fail('This session is no longer linked to a course.');
+  const tool = (name, label, description, parameters, run) => ({
+    name, label, description, parameters,
+    execute: async (_toolCallId, input, signal) => {
+      if (signal?.aborted || ctx.signal.aborted || disposed) throw new Error('Courses tool cancelled');
+      return run(input ?? {});
+    },
+  });
+  ctx.cleanup(ctx.registerTools({
+    agents: ['prober', 'teacher', 'practice'],
+    create(context) {
+      const b = bound(context.chatId);
+      if (!b) return [];
+      const { chatId, agent } = context;
+      if (b.binding.type === 'intake' && agent === 'teacher') return [tool('course_save_outline', 'Save course outline',
+        'Save (or replace) the outline of the course being designed in this intake session: modules, units with objectives, and the learner profile. Call it after presenting the map with plan_init. It can be called again to revise until the first lesson starts.',
+        prompts.outlineParameters, input => {
+          const c = change(s => domain.applyOutline(domain.course(s, b.binding.courseId), input, Date.now()));
+          autoPlanNext(c.id);
+          const total = c.modules.reduce((n, m) => n + m.units.length, 0), skipped = c.modules.reduce((n, m) => n + m.units.filter(u => u.mastered).length, 0);
+          return toolText(`Course outline saved: “${c.title}”, ${c.modules.length} modules, ${total} units${skipped ? ` (${skipped} marked as already held and skipped)` : ''}. It is now on the learner's Courses page${store.get().settings.autoPlan ? ', and the lessons of the first unit are being planned in the background' : ''}. Present the outline to the learner and ask whether they want changes. Do not teach in this session.`, { ok: true, courseId: c.id, modules: c.modules.length, units: total });
+        })];
+      if (b.binding.type === 'lesson') {
+        const reviewLog = tool('course_review_log', 'Log review results',
+          'Record how the learner did on this lesson\'s due review items (the R-labels in the lesson brief). Each item can be logged once per lesson. This updates the spaced-repetition schedule.',
+          prompts.reviewLogParameters, input => {
+            const applied = change(s => domain.applyReviewLog(s, linked(s, chatId), input, Date.now(), chatId));
+            return toolText(`Logged ${applied.length} review result${applied.length === 1 ? '' : 's'}: ${applied.map(a => `${a.ref}=${Object.keys(domain.RATINGS).find(k => domain.RATINGS[k] === a.rating)}`).join(', ')}.`, { ok: true, logged: applied.length });
+          });
+        if (agent === 'prober') return [reviewLog];
+        if (agent === 'teacher') return [reviewLog, tool('course_lesson_complete', 'Complete lesson',
+          'Record that this course lesson is complete: the outcome for every target, the review items to remember, and notes for later lessons. Call it exactly once, when all targets have been taught and checked or the learner asks to stop.',
+          prompts.lessonCompleteParameters, input => {
+            const result = change(s => {
+              const r = domain.applyLessonComplete(s, linked(s, chatId), input, Date.now(), chatId);
+              return { courseId: r.course.id, unitId: r.unit.id, items: r.items.length, repair: r.repair?.title ?? null, unitLessonsDone: r.unitLessonsDone, quizStatus: r.unit.quiz.status };
+            });
+            if (result.unitLessonsDone) { if (result.quizStatus === 'none' || result.quizStatus === 'failed') autoStart('quiz', result.unitId); autoPlanNext(result.courseId); }
+            return toolText([
+              `Lesson recorded as complete. ${result.items} review item${result.items === 1 ? '' : 's'} scheduled for future warm-ups.`,
+              result.repair ? `Because a target was missed, a repair lesson (“${result.repair}”) has been placed next.` : '',
+              result.unitLessonsDone ? 'That was the last lesson of this unit; the unit quiz is available from the Courses page.' : '',
+              'Close the lesson for the learner now. Do not start new material.',
+            ].filter(Boolean).join(' '), { ok: true, ...result });
+          })];
+        return [];
+      }
+      if (b.binding.type === 'exam' && agent === 'practice') return [tool('course_exam_report', 'Report exam result',
+        'Record the result of this end-of-unit exam: a rating for each unit objective that was exercised, and a short summary. Call it once, at the end.',
+        prompts.examReportParameters, input => {
+          const saved = change(s => {
+            const { unit } = domain.locateUnit(s, linked(s, chatId).unitId), exam = unit.exams?.[chatId] ?? fail('This exam session is no longer linked to its unit.');
+            if (exam.report) fail('This exam has already been reported.');
+            if (!Array.isArray(input.objectives) || !input.objectives.length) fail('Rate at least one objective.');
+            const seen = new Set();
+            const objectives = input.objectives.map((o, i) => {
+              if (!Number.isInteger(o?.objective) || o.objective < 1 || o.objective > unit.objectives.length) fail(`objectives[${i}]: objective must be a number from 1 to ${unit.objectives.length}.`);
+              if (seen.has(o.objective)) fail(`objectives[${i}]: objective ${o.objective} is listed twice.`);
+              seen.add(o.objective);
+              if (!domain.OUTCOMES.includes(o.rating)) fail(`objectives[${i}]: rating must be secure, shaky or missed.`);
+              return { objective: o.objective, rating: o.rating, note: domain.text(o.note, 'note', 400, { optional: true }) };
+            });
+            exam.report = { at: Date.now(), summary: domain.text(input.summary, 'summary', 1500), objectives };
+            return objectives.length;
+          });
+          return toolText(`Exam recorded (${saved} objective${saved === 1 ? '' : 's'} rated). Tell the learner how it went.`, { ok: true });
+        })];
+      return [];
+    },
+  }));
+
+  // ── view model ────────────────────────────────────────────────────────────
+  function sessionIds() { try { return new Set(ctx.learning.listSessions().map(s => s.id)); } catch { return null; } }
+  function activity(taskId) { if (!taskId) return undefined; try { const t = ctx.workers.get(taskId); return t.activity || t.status; } catch { return undefined; } }
+  function view() {
+    alive();
+    const s = store.get(), now = Date.now(), live = sessionIds();
+    const exists = id => !!id && (live === null || live.has(id));
+    const sessions = {};
+    const courses = s.courses.map(c => {
+      const items = domain.courseItems(s, c.id);
+      const next = domain.nextAction(c);
+      const modules = c.modules.map(m => ({
+        id: m.id, title: m.title, summary: m.summary,
+        units: m.units.map(u => ({
+          id: u.id, title: u.title, summary: u.summary, objectives: u.objectives, mastered: u.mastered, status: domain.unitStatus(u),
+          plan: { status: u.plan.status, error: u.plan.error, activity: u.plan.status === 'planning' ? activity(u.plan.taskId) : undefined },
+          quiz: {
+            status: u.quiz.status, error: u.quiz.error, waived: !!u.quiz.waived, questions: u.quiz.questions.length, passed: domain.quizPassed(u),
+            activity: u.quiz.status === 'generating' ? activity(u.quiz.taskId) : undefined,
+            attempts: u.quiz.attempts.map(a => ({ at: a.at, score: a.score, passed: a.passed })),
+          },
+          exams: Object.entries(u.exams ?? {}).filter(([chatId]) => exists(chatId)).map(([chatId, e]) => ({ chatId, startedAt: e.startedAt, report: e.report ?? null })),
+          lessons: u.lessons.map(l => {
+            const chatId = l.session?.chatId ?? null, missing = !!chatId && !exists(chatId);
+            if (chatId && !missing) sessions[chatId] = { type: 'lesson', courseId: c.id, unitId: u.id, lessonId: l.id, done: l.status === 'done' };
+            return { id: l.id, kind: l.kind, title: l.title, goal: l.goal, approach: l.approach, targets: l.targets, status: l.status, chatId: missing ? null : chatId, chatMissing: missing, outcome: l.outcome, reviewsPlanned: l.session ? Object.keys(l.session.reviews).length : 0 };
+          }),
+        })),
+      }));
+      const intakeMissing = !!c.intakeChatId && !exists(c.intakeChatId);
+      if (c.intakeChatId && !intakeMissing) sessions[c.intakeChatId] = { type: 'intake', courseId: c.id };
+      return {
+        id: c.id, title: c.title, goal: c.goal, subject: c.subject, status: c.status, archived: !!c.archived, createdAt: c.createdAt, updatedAt: c.updatedAt,
+        intakeChatId: intakeMissing ? null : c.intakeChatId, sourceTitle: c.sourceTitle ?? null, profile: c.profile, teachingNotes: c.teachingNotes,
+        progress: domain.progress(c), next, modules,
+        language: c.language || null,
+        review: (() => { const q = trainer.queue(s, { courseId: c.id }, now); return { total: items.length, due: q.ready.length + q.review.length, fresh: q.fresh.length, lessonDue: items.filter(i => i.schedule.state === 2 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
+      };
+    });
+    // What a session's top-bar "Next lesson" button should do.
+    for (const info of Object.values(sessions)) {
+      const c = s.courses.find(x => x.id === info.courseId);
+      info.next = c ? domain.nextAction(c) : { type: 'complete' };
+    }
+    const all = trainer.queue(s, null, now);
+    return { revision: s.revision, settings: s.settings, speechKeys: tts.keyFlags(), courses, sessions, review: { due: all.ready.length + all.review.length, fresh: all.fresh.length } };
+  }
+
+  // ── operations ────────────────────────────────────────────────────────────
+  function register(name, handler) { ctx.handle(name, (input = {}) => { alive(); if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Invalid operation input.'); return handler(input); }); }
+  const chatId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value) ? value : fail('Invalid session ID.');
+  const session = (id) => ctx.learning.getSession(chatId(id)) ?? fail('That session no longer exists.');
+
+  register('get-state', view);
+  register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
+  register('list-sessions', () => {
+    const s = store.get();
+    return ctx.learning.listSessions().filter(x => x.kind !== 'practice' && !Object.hasOwn(s.bindings, x.id) && x.messageCount > 0)
+      .map(x => ({ id: x.id, title: x.title, updatedAt: x.updatedAt, phase: x.phase }));
+  });
+
+  // Creating a course: the record first, then a native intake session bound to it.
+  register('create-course', input => {
+    const goal = domain.text(input.goal, 'What you want to learn', 4000);
+    let digest = null, sourceTitle = null;
+    if (input.sourceChatId !== undefined && input.sourceChatId !== null && input.sourceChatId !== '') {
+      const record = session(input.sourceChatId);
+      digest = domain.sessionDigest(record) || null; sourceTitle = record.title;
+    }
+    const now = Date.now();
+    const created = change(s => {
+      const c = {
+        id: domain.newId('c'), title: domain.clip(goal, 60), goal, subject: 'general', status: 'intake', createdAt: now, updatedAt: now,
+        intakeChatId: null, intakeDigest: digest, sourceChatId: digest ? input.sourceChatId : null, sourceTitle, profile: '', teachingNotes: '', notes: [], modules: [],
+      };
+      s.courses.push(c);
+      return c;
+    });
+    return { courseId: created.id, ...intakeOpening(created) };
+  });
+  function intakeOpening(c) {
+    return {
+      title: `Course setup: ${domain.clip(c.goal, 36)}`,
+      prompt: `I want to set up a course.\n\n${c.goal}${c.sourceTitle ? `\n\nBuild it on my earlier session “${c.sourceTitle}”.` : ''}`,
+    };
+  }
+  register('open-intake', input => {
+    const c = domain.course(store.get(), input.courseId), live = sessionIds();
+    if (c.intakeChatId && (live === null || live.has(c.intakeChatId))) return { chatId: c.intakeChatId };
+    if (c.status !== 'intake') fail('The intake session for this course was deleted. The course itself is unaffected.');
+    return { start: intakeOpening(c) };
+  });
+  register('bind-intake', input => {
+    const id = chatId(input.chatId);
+    change(s => {
+      const c = domain.course(s, input.courseId);
+      if (Object.hasOwn(s.bindings, id)) fail('That session is already linked to a course.');
+      c.intakeChatId = id; s.bindings[id] = { type: 'intake', courseId: c.id };
+    });
+    return view();
+  });
+
+  // Lessons.
+  register('open-lesson', input => {
+    const state = store.get(), { course: c, module: m, unit, lesson } = domain.locateLesson(state, input.lessonId), live = sessionIds();
+    const existing = lesson.session?.chatId;
+    if (existing && (live === null || live.has(existing))) return { chatId: existing };
+    if (lesson.status === 'done') fail('The session for this lesson was deleted. Its outcome and review items are kept; use “Repeat lesson” to take it again.');
+    return { start: domain.lessonOpening(c, m, unit, lesson, domain.position(c, unit.id, lesson.id)) };
+  });
+  register('bind-lesson', input => {
+    const id = chatId(input.chatId), now = Date.now();
+    change(s => {
+      const { course: c, lesson } = domain.locateLesson(s, input.lessonId);
+      if (Object.hasOwn(s.bindings, id)) fail('That session is already linked to a course.');
+      if (lesson.status === 'done') fail('This lesson is already complete.');
+      if (lesson.session?.chatId) lesson.pastChatIds.push(lesson.session.chatId);
+      const brief = domain.buildLessonBrief(s, lesson.id, now);
+      lesson.session = { chatId: id, brief: brief.text, reviews: brief.reviews, targets: brief.targets, startedAt: now, logged: [] };
+      lesson.status = 'active'; c.updatedAt = now;
+      s.bindings[id] = { type: 'lesson', courseId: c.id, lessonId: lesson.id };
+    });
+    return view();
+  });
+  register('set-lesson-status', input => {
+    if (!['todo', 'skipped', 'done'].includes(input.status)) fail('Unsupported lesson status.');
+    const now = Date.now();
+    const outcome = change(s => {
+      const { course: c, unit, lesson } = domain.locateLesson(s, input.lessonId);
+      if (input.status === 'todo') {
+        // Repeat: a fresh session next time. Earlier review items and history stay.
+        if (lesson.session?.chatId) lesson.pastChatIds.push(lesson.session.chatId);
+        lesson.session = null; lesson.outcome = null; lesson.status = 'todo';
+      } else if (input.status === 'skipped') { if (lesson.status === 'done') fail('A completed lesson cannot be skipped. Use “Repeat lesson” instead.'); lesson.status = 'skipped'; }
+      else if (lesson.status !== 'done') { lesson.status = 'done'; lesson.outcome = { completedAt: now, summary: 'Marked complete by the learner without a lesson report.', targets: [], itemIds: [] }; }
+      c.updatedAt = now;
+      return { courseId: c.id, unitId: unit.id, done: unit.lessons.every(domain.lessonSettled), quiz: unit.quiz.status, anyDone: unit.lessons.some(l => l.status === 'done') };
+    });
+    if (outcome.done) { if (outcome.anyDone && (outcome.quiz === 'none' || outcome.quiz === 'failed')) autoStart('quiz', outcome.unitId); autoPlanNext(outcome.courseId); }
+    return view();
+  });
+
+  // Units: planning, quiz, exam.
+  register('plan-unit', async input => { await startJob('plan', input.unitId, 'user'); return view(); });
+  register('set-unit-mastered', input => {
+    change(s => {
+      const { unit } = domain.locateUnit(s, input.unitId);
+      if (unit.lessons.some(l => l.status !== 'todo')) fail('Lessons in this unit have already started.');
+      unit.mastered = input.mastered === true;
+    });
+    return view();
+  });
+  register('generate-quiz', async input => { await startJob('quiz', input.unitId, 'user'); return view(); });
+  register('cancel-job', input => {
+    const { unit } = domain.locateUnit(store.get(), input.unitId), j = job(unit, input.kind === 'quiz' ? 'quiz' : 'plan');
+    if (j.taskId) ctx.workers.cancel(j.taskId);
+    return view();
+  });
+  register('get-quiz', input => {
+    const s = store.get(), { course: c, unit } = domain.locateUnit(s, input.unitId);
+    return { courseTitle: c.title, unitId: unit.id, unitTitle: unit.title, objectives: unit.objectives, status: unit.quiz.status, passMark: s.settings.passMark, questions: unit.quiz.questions, attempts: unit.quiz.attempts };
+  });
+  const quizReceipts = new Map(); // retry of a lost response must not record a second attempt
+  register('submit-quiz', input => {
+    if (typeof input.requestId !== 'string' || !input.requestId) fail('Missing request ID.');
+    if (quizReceipts.has(input.requestId)) return quizReceipts.get(input.requestId);
+    const result = change(s => {
+      const { unit } = domain.locateUnit(s, input.unitId);
+      const { attempt, review } = domain.gradeQuiz(s, unit, input.answers, Date.now());
+      return { attempt, reviewLesson: review ? { id: review.id, title: review.title } : null };
+    });
+    quizReceipts.set(input.requestId, result);
+    if (quizReceipts.size > 50) quizReceipts.delete(quizReceipts.keys().next().value);
+    const c = store.get().courses.find(x => x.modules.some(m => m.units.some(u => u.id === input.unitId)));
+    if (c && result.attempt.passed) autoPlanNext(c.id);
+    return result;
+  });
+  register('waive-quiz', input => {
+    const courseId = change(s => { const { course: c, unit } = domain.locateUnit(s, input.unitId); unit.quiz.waived = input.waived === true; return c.id; });
+    autoPlanNext(courseId);
+    return view();
+  });
+  register('open-exam', input => {
+    const { course: c, unit } = domain.locateUnit(store.get(), input.unitId);
+    if (!unit.lessons.some(l => l.status === 'done')) fail('Finish at least one lesson in this unit first.');
+    return { start: { kind: 'practice', title: `Exam: ${domain.clip(unit.title, 40)}`, prompt: `Examine me on unit “${unit.title}” of my course “${c.title}”.` } };
+  });
+  register('bind-exam', input => {
+    const id = chatId(input.chatId);
+    change(s => {
+      const { course: c, unit } = domain.locateUnit(s, input.unitId);
+      if (Object.hasOwn(s.bindings, id)) fail('That session is already linked to a course.');
+      unit.exams ??= {}; unit.exams[id] = { startedAt: Date.now(), context: examContext(s, unit.id), report: null };
+      s.bindings[id] = { type: 'exam', courseId: c.id, unitId: unit.id };
+    });
+    return view();
+  });
+
+  // Course management. Native sessions and the knowledge graph are never touched.
+  register('update-course', input => {
+    change(s => {
+      const c = domain.course(s, input.courseId);
+      if (input.title !== undefined) c.title = domain.text(input.title, 'Title', 120);
+      if (input.archived !== undefined) c.archived = input.archived === true;
+      c.updatedAt = Date.now();
+    });
+    return view();
+  });
+  register('delete-course', input => {
+    const c = domain.course(store.get(), input.courseId);
+    for (const { unit } of domain.units(c)) for (const j of [unit.plan, unit.quiz]) if (j.taskId && ['planning', 'generating'].includes(j.status)) { try { ctx.workers.cancel(j.taskId); } catch { /* already finished */ } }
+    change(s => {
+      s.courses = s.courses.filter(x => x.id !== c.id);
+      const itemIds = new Set(Object.values(s.items).filter(i => i.courseId === c.id).map(i => i.id));
+      for (const id of itemIds) delete s.items[id];
+      s.reviews = s.reviews.filter(r => !itemIds.has(r.itemId));
+      for (const [id, b] of Object.entries(s.bindings)) if (b.courseId === c.id) delete s.bindings[id];
+    });
+    return view();
+  });
+  // Vocabulary lists: items without lessons, for words gathered elsewhere.
+  register('create-list', input => {
+    const now = Date.now();
+    change(s => {
+      s.courses.push({
+        id: domain.newId('c'), title: domain.text(input.title, 'Title', 120), goal: 'Vocabulary list', subject: 'language', status: 'list', createdAt: now, updatedAt: now,
+        language: domain.languageTag(input.language, 'Language'), intakeChatId: null, intakeDigest: null, sourceChatId: null, sourceTitle: null, profile: '', teachingNotes: '', notes: [], modules: [],
+      });
+    });
+    return view();
+  });
+
+  // ── review trainer ────────────────────────────────────────────────────────
+  const scopeOf = input => input.courseId ? { courseId: domain.course(store.get(), input.courseId).id } : null;
+  register('next-card', input => { const now = Date.now(), s = store.get(), scope = scopeOf(input); return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now) }; });
+  const rateReceipts = new Map(); // a retried rating must not be applied twice
+  register('rate-card', input => {
+    if (typeof input.requestId !== 'string' || !input.requestId) fail('Missing request ID.');
+    if (!rateReceipts.has(input.requestId)) {
+      change(s => { trainer.rateCard(s, input, Date.now()); });
+      rateReceipts.set(input.requestId, true);
+      if (rateReceipts.size > 200) rateReceipts.delete(rateReceipts.keys().next().value);
+    }
+    const now = Date.now(), s = store.get(), scope = scopeOf(input);
+    return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now) };
+  });
+
+  // ── review items ──────────────────────────────────────────────────────────
+  register('add-item', input => {
+    const now = Date.now();
+    change(s => { const c = domain.course(s, input.courseId); const item = domain.newItem({ courseId: c.id, language: c.language }, input.item, 'Item', now); s.items[item.id] = item; c.updatedAt = now; });
+    return view();
+  });
+  register('update-item', input => {
+    change(s => {
+      const item = Object.hasOwn(s.items, input.itemId) ? s.items[input.itemId] : fail('That review item no longer exists.');
+      if (input.item !== undefined) {
+        // Editing the text never resets the schedule or history.
+        const content = domain.itemContent(input.item, 'Item', s.courses.find(c => c.id === item.courseId)?.language);
+        item.kind = content.kind; item.prompt = content.prompt; item.answer = content.answer;
+        if (content.fields) item.fields = content.fields; else delete item.fields;
+      }
+      if (input.suspended !== undefined) item.suspended = input.suspended === true;
+    });
+    return view();
+  });
+  register('delete-items', input => {
+    if (!Array.isArray(input.itemIds) || !input.itemIds.length || input.itemIds.some(id => typeof id !== 'string')) fail('Choose at least one item.');
+    change(s => {
+      const ids = new Set(input.itemIds);
+      for (const id of ids) delete s.items[id];
+      s.reviews = s.reviews.filter(r => !ids.has(r.itemId));
+    });
+    return view();
+  });
+  register('import-items', input => {
+    const now = Date.now();
+    return change(s => {
+      const c = domain.course(s, input.courseId);
+      const language = domain.languageTag(input.language, 'Language') || c.language;
+      const { rows, problems } = trainer.parseImport(input.text, language);
+      const existing = new Set(Object.values(s.items).filter(i => i.courseId === c.id).map(trainer.duplicateKey));
+      let added = 0, skipped = 0;
+      for (const [index, row] of rows.entries()) {
+        const item = domain.newItem({ courseId: c.id, language }, row, `Entry ${index + 1}`, now + index);
+        const key = trainer.duplicateKey(item);
+        if (existing.has(key)) { skipped++; continue; }
+        existing.add(key); s.items[item.id] = item; added++;
+      }
+      c.updatedAt = now;
+      return { added, skipped, problems };
+    });
+  });
+
+  // ── speech ────────────────────────────────────────────────────────────────
+  register('tts-speak', input => tts.speak(store.get().settings.tts, input));
+  register('tts-save-key', input => { tts.saveKey(input.provider, input.key ?? ''); notify(); return view(); });
+  register('tts-voices', () => tts.azureVoices(store.get().settings.tts));
+  register('tts-clear-cache', () => { tts.clearCache(); return { ok: true }; });
+
+  // Lets the frontend show review items for a course.
+  register('list-items', input => {
+    const s = store.get(), now = Date.now();
+    domain.course(s, input.courseId);
+    return Object.values(s.items).filter(i => i.courseId === input.courseId).map(i => ({ ...i, due: !i.suspended && i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart) }));
+  });
+}
+
+module.exports = { activate, validateSettings, planPrompt, quizPrompt, quizInput, examContext };

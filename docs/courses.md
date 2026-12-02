@@ -1,0 +1,86 @@
+# Courses
+
+**Status:** fork feature (branch `george/curriculum`). A Core plugin (`plugins/courses/`, ID `courses`) plus three small additive host API changes. Design decisions were made with the owner on 2026-12-02; this document records them and how the feature uses the host.
+
+## What it adds
+
+A layer above the single teaching session:
+
+> **Course → Module → Unit → Lesson**, with a quiz per unit and review items scheduled across lessons.
+
+- **A course is assessed once.** Creating a course starts an ordinary teaching session (the *intake*). Its probe measures the learner across the whole span of the goal; its teacher then designs the outline (modules, units with checkable objectives, a learner profile) instead of teaching, and saves it with a plugin tool. The intake can be built on an earlier session, whose record is summarised into the probe's instructions so known ground is not re-tested.
+- **The outline is fixed; lessons are planned late.** Modules and units are set at intake. The lessons of a unit are planned by a background worker when the learner reaches that unit, from the profile, the outline, the outcomes of earlier lessons and the teacher's notes. This is the "semi-procedural" structure: a stable frame, with detail generated from how learning actually went.
+- **Each lesson is a native teaching session** started by the plugin. Its probe phase is a *warm-up*: a few review items that are due, plus at most two prerequisite checks. Its teach phase teaches the lesson's targets with the host's normal method, then reports an outcome per target and the items worth remembering.
+- **Review is part of the lesson plan.** Items recorded by lessons are scheduled with FSRS-6 (the Flashcards plugin's scheduler). Due items are frozen into the next lesson's brief and asked in its warm-up; the result moves their schedule. A target reported as `missed` inserts one repair lesson; `shaky` targets are carried into the next lesson's brief.
+- **Each unit ends with a quiz**, in two forms: a fixed, scored quiz written in advance by a worker (multiple choice, typed answers, open questions self-marked against a model answer) and taken on a plugin screen with no model calls; and an optional *AI examiner* session, which is a native practice session scoped to the unit's objectives. A failed quiz adds one review lesson on the objectives that lost marks.
+
+- **A review trainer** runs outside lessons: one item at a time, reveal, self-rate Again/Hard/Good/Easy, with FSRS intervals shown on the buttons. Vocabulary items are shown three ways (read the word, produce it from its meaning with an optional typed answer, or hear it), and the weaker route is favoured. No model calls.
+- **Vocabulary lists** hold items without lessons, for words gathered elsewhere: add them by hand or paste tab-separated lines exported from a spreadsheet or another flashcard app.
+- **Speech**: words and phrases can be played aloud in reviews, in the item browser, and inside lessons through a `say` code fence the teacher writes around new phrases (`hidden` makes a listening item).
+
+## Deliberate differences from the teaching theory
+
+[The teaching theory](teaching-methodology.md) says the plan tree's resolution must not leak into the lesson and that planning searches for the minimal tree from current understanding to the goal. Courses keeps both inside a lesson and adds a coarser, durable frame around lessons:
+
+- Inside a lesson nothing changes: one reasoning step at a time, predict → teach → check, a plan map for that lesson only.
+- The course outline is a second, coarser map. It is where "nothing already held is re-taught" is applied across sessions (mastered units are skipped; lesson plans read earlier outcomes).
+- The presenting-ends-your-turn rule is waived for course lessons: the course plan is already agreed, so the teacher draws the lesson map and starts teaching in the same turn.
+- Recall is scheduled explicitly. The theory treats understanding as self-preserving; the owner also wants spaced review, especially for languages. Items are recall cues, kept in plugin storage, never written to the graph.
+
+## How it uses the host
+
+Everything is done through the plugin API. Three additions were needed (all additive, documented in the [authoring guide](plugin-authoring.md) and generated reference):
+
+| Addition | Why Courses needs it |
+| --- | --- |
+| `ctx.app.startSession({prompt, title?, kind?})` (frontend) | A plugin could open a session but not create one. Creates the record, stages the opening learner message through the existing same-window stash, resolves the ID without navigating, so the plugin can bind the session to a lesson before the first turn runs. |
+| `registerInstructions({agents, text(context)})` (backend) | Instructions were static text for every session. A function of the frozen `{chatId, agent}` lets Courses give doctrine only to sessions it started, and different doctrine to the prober and the teacher. Ordinary sessions are unchanged. |
+| `PluginAction.hidden` (frontend) | Session top-bar buttons (*Course*, *Next lesson*) should exist only in sessions the plugin started, not appear disabled everywhere. |
+
+Per session, the plugin contributes:
+
+| Session | Agent | Instructions | Tools |
+| --- | --- | --- | --- |
+| Intake | prober | Probe the span of a course; evidence from an earlier session if chosen | none |
+| Intake | teacher | Design the outline; do not teach | `course_save_outline` |
+| Lesson | prober | Frozen lesson brief + warm-up protocol | `course_review_log` |
+| Lesson | teacher | Frozen lesson brief + teaching protocol + subject style | `course_review_log`, `course_lesson_complete` |
+| Exam | practice | Unit scope | `course_exam_report` |
+
+The **lesson brief** (course goal, learner profile, outline with position, this lesson's targets, what was carried over, due review items) is built once when the session is bound and stored with the lesson, so the system prompt is identical on every turn of that session. Targets and review items are referred to by short labels (`T1`, `R2`) that map to stored IDs.
+
+Subject style is one of `language`, `text-study`, `maths-science` or `general`, chosen at intake. It only selects a paragraph of teaching advice and the kinds of review item to record; see `plugins/courses/src/prompts.cjs`, which holds every instruction and tool schema.
+
+## Review trainer and items
+
+`plugins/courses/src/trainer.cjs` decides what comes next: learning steps that are ready, then due reviews, then new items up to the daily allowance, then learning steps due within twenty minutes. Items taught in a lesson enter as reviews (being taught and checked counts as the first review), so only hand-added or imported items are ever "new". The schedule belongs to the item; the route used to test it (read, produce, listen, or plain recall) is chosen per presentation, weighted toward the route last rated lowest, in the same way Flashcards chooses a cue.
+
+Lesson warm-ups and the trainer share one schedule. Warm-up and quiz results use day-granular settings (no minute-scale learning steps); the trainer uses the configured learning and relearning steps.
+
+Typed answers (trainer and quiz) are compared without case, punctuation, Latin diacritics or Arabic/Hebrew pointing. That is deliberately lenient about transliteration marks; the learner can overrule the matcher in a quiz and always chooses the rating in the trainer.
+
+## Speech
+
+Settings → Courses → Speech selects a provider: Azure Speech, OpenAI, ElevenLabs, or the computer's built-in voices. Provider audio is requested by the plugin backend with the learner's own key, cached under `core-plugin-data/courses/tts-cache/` keyed by provider, voice, rate and text, and played in the window. Keys live in `core-plugin-data/courses/secrets.json` (owner-only), never in the main snapshot and never sent to the window.
+
+- Azure voices are chosen per language tag: the learner's own `language=voice` pairs first, then a built-in table of standard voices (including `ar-SY`, `ar-MA`, `fa-IR`, `he-IL`). **List voices for this language** asks Azure for its current list, so nothing depends on the table being up to date.
+- A course's `targetLanguage` (set at intake) is the default tag for its vocabulary and for `say` fences. The teacher is told about `say` fences only when a voice can speak that language.
+- Synthetic voices read the written form in a standard accent. For a dialect (Damascene, Darija) they can sound more formal than the taught form, and there is no voice for Juhuri. The teaching instructions say so; recorded native audio is not supported yet.
+- Provider calls are covered by tests against a stand-in HTTP layer only. They have not been exercised against the real services in this checkout.
+
+## Data
+
+One versioned snapshot, `core-plugin-data/courses/courses.json`, replaced atomically (plus the speech cache and key file described above): settings, courses (outline, lesson records with their frozen briefs and outcomes, quizzes and attempts), review items with FSRS state, the review log, and the session bindings. The plugin never writes native sessions or the graph; deleting a course leaves its sessions in the sidebar, and a session deleted from the sidebar is detected and shown as missing.
+
+## Background work and cost
+
+Lesson planning and quiz writing are `ctx.workers` tasks on the strong slot by default (Settings → Courses). With **Plan ahead automatically** on (the default), saving an outline plans the first unit, and finishing a unit's last lesson writes its quiz and plans the next unit; these run as `purpose: "background"`. Turn it off to start each yourself. A job interrupted by a restart is reported as failed with a retry button; nothing is replayed automatically.
+
+## Limits
+
+- The staged opening message is same-window: start a lesson and open it in the window you clicked in.
+- Lesson completion depends on the teacher calling `course_lesson_complete`. If a session ends without it, use **Mark as done** or **Repeat lesson** on the Courses page.
+- A unit can be planned again only before its first lesson starts.
+- The fixed quiz does not use a model to grade open answers; they are self-marked against the model answer. Use the examiner session for model-judged practice.
+- Imported vocabulary needs a term and a meaning per line; Anki `.apkg` packages are not read.
+- Paged lessons (Settings → Appearance) are a separate host change; see [architecture](architecture.md).
