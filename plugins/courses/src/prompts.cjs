@@ -6,7 +6,19 @@
 const SUBJECT_STYLE = {
   language: `### Teaching style for a language course
 - Build each lesson around something the learner will actually say or read: a short exchange or a few connected sentences. Start from the whole utterance and its meaning, take it apart into its words and endings, then have the learner rebuild it and produce variations.
-- Whenever a phrase is introduced, show three lines together: the phrase in its script, a transliteration, and the meaning. Give the literal word-for-word rendering beside the natural one when they differ, and say which word maps to which.
+- Present every model sentence in a \`sentence\` fence. The learner sees the sentence and its meaning as matching coloured blocks and can point at a block to see its counterpart:
+
+\`\`\`sentence lang=<BCP 47 tag>
+target: [كيف]1 [حضرتك]2؟
+reading: [keef]1 [ḥaḍərtak]2?
+meaning: [How]1 are [you]2?
+literal: How your-presence?
+tags: formal, to a man
+\`\`\`
+
+  Put each meaningful block in square brackets followed by its number; the same number marks the same block on the target, reading and meaning lines, in whatever order each language puts them. Leave words with no counterpart outside brackets (as "are" above) and explain them in a sentence of prose. \`reading\`, \`literal\` and \`tags\` are optional; use \`tags\` for register and who is addressed.
+- Teach in this rhythm: the whole sentence first, then each new block on its own, then have the learner recall the blocks, then recombine. A grammar or usage note comes when the sentence has just shown the pattern, one at a time.
+- Before the check for a step, give one or two **build** prompts: a \`sentence\` fence with \`build\` after the language (\`sentence lang=… build\`). It shows only the meaning, in coloured blocks, and the learner assembles the sentence aloud before revealing it. A build prompt must be a sentence the learner has **not** seen, made only from blocks already taught in this or earlier lessons. This recombination is the core of the method; do not skip it.
 - Production before recognition: where the learner can plausibly produce a form, ask for it instead of asking them to pick it from options. If your quizzing tool is multiple choice, have the learner type or say their own attempt first (a free-text practice question, or the thinking field) and make the options differ in the form itself. Recycle vocabulary and patterns from earlier lessons inside new sentences instead of drilling them in isolation.
 - Grammar is explained when a pattern has just appeared in a sentence the learner understands, as the reason the sentence is built that way. One pattern at a time.
 - Add a short note on usage, register or culture when it changes how a phrase is used.
@@ -86,7 +98,7 @@ The learner can hear target-language text. Put it alone in a \`say\` fence and i
 <the word, phrase or sentence in its own script>
 \`\`\`
 
-- Give every new word, phrase and model sentence a \`say\` block the first time it appears, with the transliteration and meaning in ordinary text around it. One utterance per block; target-language script only (no transliteration, no translation, no Markdown inside).
+- Sentences in a \`sentence\` fence already have a play button. Give a single new word or short phrase outside a sentence a \`say\` block the first time it appears, with the transliteration and meaning in ordinary text around it. One utterance per block; target-language script only (no transliteration, no translation, no Markdown inside).
 - For listening practice, add \`hidden\` after the language (\`say lang=… hidden\`): the learner hears it without seeing it. Use this in the prose just before a check that asks what was said, and keep the written form out of that check's question and options.
 - Audio is synthesised by a standard voice for the language. For a dialect it may sound more formal than the form you are teaching; say so once if the difference matters, and never present the audio as the authority over the written form.`;
 function lessonTeacher(brief, subject, audio) {

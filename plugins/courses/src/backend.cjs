@@ -5,6 +5,7 @@ const domain = require('./domain.cjs');
 const prompts = require('./prompts.cjs');
 const scheduler = require('./scheduler.cjs');
 const trainer = require('./trainer.cjs');
+const anki = require('./anki.cjs');
 const speech = require('./tts.cjs');
 
 const fail = (message) => { throw new Error(message); };
@@ -352,6 +353,7 @@ function activate(ctx) {
             activity: u.quiz.status === 'generating' ? activity(u.quiz.taskId) : undefined,
             attempts: u.quiz.attempts.map(a => ({ at: a.at, score: a.score, passed: a.passed })),
           },
+          items: (() => { const own = items.filter(i => i.unitId === u.id); return { total: own.length, due: own.filter(i => i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
           exams: Object.entries(u.exams ?? {}).filter(([chatId]) => exists(chatId)).map(([chatId, e]) => ({ chatId, startedAt: e.startedAt, report: e.report ?? null })),
           lessons: u.lessons.map(l => {
             const chatId = l.session?.chatId ?? null, missing = !!chatId && !exists(chatId);
@@ -564,7 +566,17 @@ function activate(ctx) {
   });
 
   // ── review trainer ────────────────────────────────────────────────────────
-  const scopeOf = input => input.courseId ? { courseId: domain.course(store.get(), input.courseId).id } : null;
+  const scopeOf = input => {
+    if (input.unitId) { const { course: c, unit } = domain.locateUnit(store.get(), input.unitId); return { courseId: c.id, unitId: unit.id }; }
+    return input.courseId ? { courseId: domain.course(store.get(), input.courseId).id } : null;
+  };
+  // Extra practice on one unit: every item of the unit once, in lesson order, with no effect on the schedule.
+  register('unit-practice', input => {
+    const s = store.get(), { course: c, unit } = domain.locateUnit(s, input.unitId), now = Date.now();
+    const order = new Map(unit.lessons.map((l, i) => [l.id, i]));
+    const items = Object.values(s.items).filter(i => i.unitId === unit.id && !i.suspended).sort((a, b) => (order.get(a.lessonId) ?? 99) - (order.get(b.lessonId) ?? 99) || a.createdAt - b.createdAt);
+    return { courseTitle: c.title, unitTitle: unit.title, cards: items.map(item => trainer.buildCard(s, item, now)) };
+  });
   register('next-card', input => { const now = Date.now(), s = store.get(), scope = scopeOf(input); return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now) }; });
   const rateReceipts = new Map(); // a retried rating must not be applied twice
   register('rate-card', input => {
@@ -624,6 +636,27 @@ function activate(ctx) {
       return { added, skipped, problems };
     });
   });
+  // An Anki package is previewed first (its notes are kept briefly under a token), then imported by that token.
+  const ankiPreviews = anki.createPreviews(3);
+  register('anki-preview', input => ankiPreviews.preview(input.base64));
+  register('anki-import', input => {
+    const now = Date.now();
+    return change(s => {
+      const c = domain.course(s, input.courseId);
+      const language = domain.languageTag(input.language, 'Language') || c.language;
+      const { rows, problems } = ankiPreviews.rows(input, language);
+      const existing = new Set(Object.values(s.items).filter(i => i.courseId === c.id).map(trainer.duplicateKey));
+      let added = 0, skipped = 0;
+      for (const [index, row] of rows.entries()) {
+        const item = domain.newItem({ courseId: c.id, language }, row, `Note ${index + 1}`, now + index);
+        const key = trainer.duplicateKey(item);
+        if (existing.has(key)) { skipped++; continue; }
+        existing.add(key); s.items[item.id] = item; added++;
+      }
+      c.updatedAt = now;
+      return { added, skipped, problems };
+    });
+  });
 
   // ── speech ────────────────────────────────────────────────────────────────
   register('tts-speak', input => tts.speak(store.get().settings.tts, input));
@@ -635,7 +668,7 @@ function activate(ctx) {
   register('list-items', input => {
     const s = store.get(), now = Date.now();
     domain.course(s, input.courseId);
-    return Object.values(s.items).filter(i => i.courseId === input.courseId).map(i => ({ ...i, due: !i.suspended && i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart) }));
+    return Object.values(s.items).filter(i => i.courseId === input.courseId && (!input.unitId || i.unitId === input.unitId)).map(i => ({ ...i, due: !i.suspended && i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart) }));
   });
 }
 

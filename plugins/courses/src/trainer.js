@@ -10,7 +10,8 @@ const ratingColors = color => {
 };
 const MODE_LABEL = { recall: 'Recall', recognition: 'Read', production: 'Produce', listening: 'Listen' };
 
-export function openTrainer({ ctx, kit, speech, courseId, title, signal, onChanged, getSettings }) {
+/** `practice: true` with a `unitId` runs every item of that unit once, without ratings or schedule changes. */
+export function openTrainer({ ctx, kit, speech, courseId, unitId, practice = false, title, signal, onChanged, getSettings }) {
   let handle;
   const close = () => handle?.dispose();
   handle = ctx.ui.openSurface({ title: 'Review', background: 'opaque', onClose: () => { speech.stop(); onChanged?.(); }, content: (container, hostSignal) => {
@@ -19,14 +20,15 @@ export function openTrainer({ ctx, kit, speech, courseId, title, signal, onChang
     const head = el('div', 'cr-trainer-head'), stage = el('div', 'cr-trainer-stage'), error = el('p', 'cr-error');
     error.setAttribute('role', 'alert');
     const counts = el('span', 'cr-muted');
-    head.append(el('span', 'cr-trainer-title', title ? `Review: ${title}` : 'Review'), counts); root.append(head, stage, error);
+    head.append(el('span', 'cr-trainer-title', title ? `${practice ? 'Practice' : 'Review'}: ${title}` : 'Review'), counts); root.append(head, stage, error);
+    let deck = null, position = 0; // practice only
     let page = lifetime(s), current = null, revealed = false, keys = {};
     const showError = cause => { if (!s.aborted) error.textContent = cause ? message(cause) : ''; };
 
     function render(state) {
       page.abort(); page = lifetime(s); stage.replaceChildren(); keys = {}; revealed = false; current = state.card;
       const ps = page.signal, c = state.counts;
-      counts.textContent = state.total ? `${c.learning} learning · ${c.review} due · ${c.new} new` : '';
+      counts.textContent = practice ? (deck && state.card ? `${position + 1} of ${deck.length} · practice does not change your review schedule` : '') : state.total ? `${c.learning} learning · ${c.review} due · ${c.new} new` : '';
       if (!state.card) { done(state, ps); return; }
       const card = state.card, box = el('div', 'cr-card'); stage.append(box);
       box.setAttribute('data-plugin-initial-focus', ''); box.tabIndex = -1;
@@ -72,6 +74,12 @@ export function openTrainer({ ctx, kit, speech, courseId, title, signal, onChang
         kit.markdown(answerRow, card.back.text, ps, 'cr-markdown cr-card-answer-text');
         if (card.back.exampleAudio) { const row = el('div', 'cr-card-example-audio'); back.append(row); speech.playButton(row, kit, () => card.back.exampleAudio, ps, { label: 'Play example', showLabel: true }); }
         if (backAudio && card.mode !== 'listening' && settings?.tts?.autoplay !== false) void backAudio.play();
+        if (practice) {
+          const nextButton = kit.button(controls, position + 1 < deck.length ? 'Next' : 'Finish', () => advance(), ps, { variant: 'default' });
+          controls.append(el('span', 'cr-muted cr-hint', 'Space')); void nextButton;
+          keys[' '] = () => advance();
+          return;
+        }
         for (const [rating, label, color] of RATINGS) {
           const cell = el('span', 'cr-rate'); controls.append(cell);
           kit.button(cell, label, () => rate(rating), ps, { ...ratingColors(color), ...(suggestion === rating ? { title: 'Suggested from your typed answer' } : {}) });
@@ -80,6 +88,7 @@ export function openTrainer({ ctx, kit, speech, courseId, title, signal, onChang
           keys[String(rating)] = () => rate(rating);
         }
       }
+      function advance() { speech.stop(); position++; render(practiceState()); }
       let rating = false;
       async function rate(value) {
         if (rating || ps.aborted) return;
@@ -90,8 +99,16 @@ export function openTrainer({ ctx, kit, speech, courseId, title, signal, onChang
       keys[' '] = () => reveal();
       (input ?? box).focus?.();
     }
+    const practiceState = () => ({ card: deck[position] ?? null, counts: {}, total: deck.length, statistics: null });
     function done(state, ps) {
       const box = el('div', 'cr-card cr-card-done'); stage.append(box);
+      if (practice) {
+        box.append(el('p', 'cr-card-term', '✓'), el('p', '', deck.length ? `That was all ${deck.length} items of this unit.` : 'This unit has no review items yet. Lessons add them as you learn.'));
+        const row = el('div', 'cr-actions cr-trainer-controls'); stage.append(row);
+        if (deck.length) kit.button(row, 'Go again', () => { position = 0; render(practiceState()); }, ps);
+        kit.button(row, 'Close', close, ps, { variant: 'default' }).slot.setAttribute('data-plugin-initial-focus', '');
+        return;
+      }
       const st = state.statistics;
       box.append(el('p', 'cr-card-term', '✓'), el('p', '', st.total ? 'Nothing more to review right now.' : 'There are no review items here yet.'));
       if (state.nextDueAt) box.append(el('p', 'cr-muted', `The next card is ready at ${new Date(state.nextDueAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}.`));
@@ -108,7 +125,8 @@ export function openTrainer({ ctx, kit, speech, courseId, title, signal, onChang
       if (action) { event.preventDefault(); action(); }
     }, { signal: s });
     stage.append(el('p', 'cr-muted', 'Loading…'));
-    ctx.call('next-card', courseId ? { courseId } : {}).then(state => { if (!s.aborted) render(state); }).catch(showError);
+    if (practice) ctx.call('unit-practice', { unitId }).then(result => { if (s.aborted) return; deck = result.cards; position = 0; render(practiceState()); }).catch(showError);
+    else ctx.call('next-card', courseId ? { courseId } : {}).then(state => { if (!s.aborted) render(state); }).catch(showError);
     return () => { scope.abort(); speech.stop(); root.remove(); };
   } }, { signal });
   if (signal.aborted) handle.dispose(); else signal.addEventListener('abort', () => handle.dispose(), { once: true });

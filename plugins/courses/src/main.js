@@ -2,19 +2,16 @@ import { el, lifetime, message, icons, percent, createKit } from './ui.js';
 import { openQuiz } from './quiz.js';
 import { openTrainer } from './trainer.js';
 import { openItems } from './items.js';
+import { openUnitReview } from './unit-review.js';
 import { createSpeech, registerSayBlock } from './speech.js';
+import { registerSentenceBlock } from './sentence.js';
 
-const SUBJECT_LABELS = { language: 'Language', 'text-study': 'Text study', 'maths-science': 'Maths & science', general: 'General' };
 const UNIT_STATUS = {
   mastered: ['Already known', 'var(--muted-foreground, #888)'], unplanned: ['Not planned yet', 'var(--muted-foreground, #888)'],
   planning: ['Planning lessons…', '#d97706'], ready: ['Ready', '#2563eb'], 'in-progress': ['In progress', '#2563eb'],
   quiz: ['Quiz to take', '#d97706'], complete: ['Complete', '#16a34a'],
 };
-const LESSON_GLYPH = { todo: '○', active: '◐', done: '●', skipped: '–' };
 const LESSON_STATUS = { todo: 'Not started', active: 'In progress', done: 'Done', skipped: 'Skipped' };
-const EXPANDED_KEY = 'lh.courses.expanded';
-function loadExpanded() { try { return new Set(JSON.parse(globalThis.localStorage.getItem(EXPANDED_KEY) || '[]')); } catch { return new Set(); } }
-function saveExpanded(set) { try { globalThis.localStorage.setItem(EXPANDED_KEY, JSON.stringify([...set].slice(-400))); } catch { /* convenience only */ } }
 
 export function activate(ctx) {
   for (const capability of ['mountMarkdown', 'mountButton', 'mountBadge', 'openDialog', 'openSurface', 'openMenu', 'mountSettingsRows']) {
@@ -52,7 +49,8 @@ export function activate(ctx) {
   // ── starting native sessions ──────────────────────────────────────────────
   /** Create the session, link it to its course record, then open it. */
   async function launch(start, bind) {
-    const id = await ctx.app.startSession({ prompt: start.prompt, title: start.title, ...(start.kind ? { kind: start.kind } : {}) });
+    // Course sessions live on the Courses page, not in the sidebar's session list.
+    const id = await ctx.app.startSession({ prompt: start.prompt, title: start.title, listed: false, ...(start.kind ? { kind: start.kind } : {}) });
     try { publish(await bind(id)); }
     catch (error) { throw new Error(`${message(error)} An empty session was created but not linked to the course; you can delete it from the sidebar.`); }
     ctx.app.openSession(id);
@@ -86,11 +84,9 @@ export function activate(ctx) {
     // The host top bar already shows the page title.
     const headerActions = el('div', 'cr-actions'); header.append(headerActions);
     root.append(header, error, list);
-    const expanded = loadExpanded();
     let showArchived = false, render = lifetime(signal);
     const showError = cause => { if (!signal.aborted) error.textContent = cause ? message(cause) : ''; };
     const guarded = action => async (...args) => { showError(''); try { await action(...args); } catch (cause) { showError(cause); } };
-    const toggle = id => { if (expanded.has(id)) expanded.delete(id); else expanded.add(id); saveExpanded(expanded); if (snapshot) draw(snapshot); };
 
     const reviewAll = kit.button(headerActions, 'Review', () => review(null), signal);
     kit.button(headerActions, 'New vocabulary list', () => newListDialog(), signal);
@@ -153,44 +149,58 @@ export function activate(ctx) {
       const primary = { variant: 'default', icon: icons.next };
       if (next.type === 'intake') kit.button(row, next.chatId ? 'Continue course setup' : 'Start course setup', guarded(() => openIntake(course.id)), rs, primary);
       else if (next.type === 'plan') {
-        kit.button(row, next.failed ? `Retry planning: ${unit.title}` : `Plan lessons: ${unit.title}`, guarded(() => mutate('plan-unit', { unitId: unit.id })), rs, primary);
+        kit.button(row, next.failed ? 'Retry planning' : 'Plan next unit', guarded(() => mutate('plan-unit', { unitId: unit.id })), rs, primary);
         if (unit.plan.error) row.append(el('span', 'cr-error', unit.plan.error));
       } else if (next.type === 'planning') {
         row.append(el('span', 'cr-working', `Planning the lessons of “${unit.title}”… ${unit.plan.activity && !['running', 'queued'].includes(unit.plan.activity) ? unit.plan.activity : 'This usually takes a minute or two.'}`));
         kit.button(row, 'Cancel', guarded(() => mutate('cancel-job', { unitId: unit.id, kind: 'plan' })), rs, { variant: 'ghost' });
       } else if (next.type === 'lesson') {
         const lesson = unit.lessons.find(l => l.id === next.lessonId);
-        kit.button(row, `${next.resume ? 'Continue' : 'Start'} lesson: ${lesson.title}`, guarded(() => openLesson(lesson.id)), rs, primary);
+        // Short label: the rail is narrow. The lesson's name sits underneath.
+        kit.button(row, next.resume ? 'Continue lesson' : 'Start next lesson', guarded(() => openLesson(lesson.id)), rs, primary);
+        row.append(el('span', 'cr-muted cr-next-title', `${unit.title} · ${lesson.title}`));
       } else if (next.type === 'quiz') quizControls(row, unit, rs, true);
       else row.append(el('span', 'cr-right', 'Course complete.'));
     }
     function quizControls(row, unit, rs, primary) {
       const q = unit.quiz, emphasis = primary ? { variant: 'default', icon: icons.next } : {};
       const open = () => openQuiz({ ctx, kit, unitId: unit.id, signal, onChanged: () => { void refresh(); }, startLesson: openLesson });
-      if (q.status === 'ready') kit.button(row, q.attempts.length ? `Unit quiz (${percent(q.attempts.at(-1).score)}${q.passed ? ', passed' : ''})` : primary ? `Take unit quiz: ${unit.title}` : 'Take unit quiz', open, rs, q.passed ? {} : emphasis);
+      if (q.status === 'ready') kit.button(row, q.attempts.length ? `Unit quiz (${percent(q.attempts.at(-1).score)}${q.passed ? ', passed' : ''})` : 'Take unit quiz', open, rs, q.passed ? {} : emphasis);
       else if (q.status === 'generating') {
         row.append(el('span', 'cr-working', 'Preparing the unit quiz…'));
         kit.button(row, 'Cancel', guarded(() => mutate('cancel-job', { unitId: unit.id, kind: 'quiz' })), rs, { variant: 'ghost' });
       } else if (unit.lessons.some(l => l.status === 'done')) {
-        kit.button(row, q.status === 'failed' ? 'Retry generating quiz' : primary ? `Generate unit quiz: ${unit.title}` : 'Generate unit quiz', guarded(() => mutate('generate-quiz', { unitId: unit.id })), rs, emphasis);
+        kit.button(row, q.status === 'failed' ? 'Retry generating quiz' : 'Generate unit quiz', guarded(() => mutate('generate-quiz', { unitId: unit.id })), rs, emphasis);
         if (q.error) row.append(el('span', 'cr-error', q.error));
       }
     }
 
-    function lessonRow(parent, course, unit, lesson, index, rs) {
-      const row = el('div', `cr-lesson cr-lesson-${lesson.status}`); parent.append(row);
-      const head = el('div', 'cr-lesson-head'); row.append(head);
-      const isNext = course.next.lessonId === lesson.id;
-      const name = el('button', 'cr-lesson-name'); name.type = 'button'; name.setAttribute('aria-expanded', String(expanded.has(lesson.id)));
-      name.append(el('span', 'cr-glyph', LESSON_GLYPH[lesson.status]), el('span', 'cr-lesson-title', `${index + 1}. ${lesson.title}`));
-      name.title = LESSON_STATUS[lesson.status];
-      name.addEventListener('click', () => toggle(lesson.id), { signal: rs });
-      head.append(name);
+    // ── the course map: units as tiles on a path, lessons as nodes inside them ──
+    const STATE_CLASS = { mastered: 'skip', unplanned: 'locked', planning: 'busy', ready: 'ready', 'in-progress': 'current', quiz: 'current', complete: 'done' };
+    let focusedCourse = (() => { try { return globalThis.localStorage.getItem('lh.courses.focused'); } catch { return null; } })();
+    let openUnit = null, pickedLesson = null;
+    const focus = id => { focusedCourse = id; openUnit = null; pickedLesson = null; try { globalThis.localStorage.setItem('lh.courses.focused', id); } catch { /* convenience only */ } draw(snapshot); };
+    const courseMenu = (course, anchor, rs) => kit.menu(anchor, [
+      { key: 'rename', label: 'Rename…', onSelect: () => renameDialog(course) },
+      course.status !== 'intake' ? { key: 'items', label: 'Review items…', onSelect: () => browse(course) } : null,
+      course.profile ? { key: 'profile', label: 'View learner profile', onSelect: () => profileDialog(course) } : null,
+      course.intakeChatId ? { key: 'intake', label: 'Open the setup session', onSelect: () => ctx.app.openSession(course.intakeChatId) } : null,
+      { key: 'archive', label: course.archived ? 'Unarchive' : 'Archive', onSelect: guarded(() => mutate('update-course', { courseId: course.id, archived: !course.archived })) },
+      { key: 'delete', label: 'Delete…', onSelect: () => deleteDialog(course) },
+    ], rs);
+    const practiseUnit = (course, unit) => openTrainer({ ctx, kit, speech, unitId: unit.id, practice: true, title: unit.title, signal, getSettings: () => snapshot?.settings, onChanged: () => { void refresh(); } });
+    const reviewUnit = (course, unit) => openUnitReview({ ctx, kit, speech, course, unit, signal, openLesson: guarded(openLesson), practise: () => practiseUnit(course, unit) });
+
+    function lessonDetail(parent, course, unit, lesson, index, rs) {
+      const panel = el('div', 'cr-lesson-panel'); parent.append(panel);
+      const head = el('div', 'cr-lesson-head'); panel.append(head);
+      head.append(el('span', 'cr-lesson-title', `Lesson ${index + 1}: ${lesson.title}`));
       if (lesson.kind !== 'lesson') kit.badge(head, lesson.kind === 'repair' ? 'Repair' : 'Review', '#d97706', rs);
+      head.append(el('span', 'cr-muted', LESSON_STATUS[lesson.status]));
       const controls = el('div', 'cr-row-actions'); head.append(controls);
-      if (lesson.status === 'active' && lesson.chatId) kit.button(controls, 'Continue', guarded(() => openLesson(lesson.id)), rs, isNext ? { variant: 'default' } : {});
-      else if (lesson.status === 'done' && lesson.chatId) kit.button(controls, 'Open', guarded(() => openLesson(lesson.id)), rs, { variant: 'ghost' });
-      else if (lesson.status !== 'done') kit.button(controls, lesson.status === 'skipped' ? 'Take anyway' : 'Start', guarded(() => openLesson(lesson.id)), rs, isNext ? { variant: 'default' } : {});
+      if (lesson.status === 'active' && lesson.chatId) kit.button(controls, 'Continue', guarded(() => openLesson(lesson.id)), rs, { variant: 'default' });
+      else if (lesson.status === 'done' && lesson.chatId) kit.button(controls, 'Open lesson', guarded(() => openLesson(lesson.id)), rs);
+      else if (lesson.status !== 'done') kit.button(controls, lesson.status === 'skipped' ? 'Take anyway' : 'Start', guarded(() => openLesson(lesson.id)), rs, { variant: 'default' });
       kit.button(controls, 'Lesson options', anchor => {
         kit.menu(anchor, [
           lesson.status === 'done' || lesson.status === 'active' ? { key: 'repeat', label: 'Repeat lesson (new session)', onSelect: guarded(() => mutate('set-lesson-status', { lessonId: lesson.id, status: 'todo' })) } : null,
@@ -199,136 +209,128 @@ export function activate(ctx) {
           lesson.status !== 'done' ? { key: 'done', label: 'Mark as done', onSelect: guarded(() => mutate('set-lesson-status', { lessonId: lesson.id, status: 'done' })) } : null,
         ], rs);
       }, rs, { variant: 'ghost', icon: icons.more, iconOnly: true, size: 'icon-sm' });
-      if (!expanded.has(lesson.id)) return;
-      const detail = el('div', 'cr-lesson-detail'); row.append(detail);
-      detail.append(el('p', '', lesson.goal));
+      panel.append(el('p', '', lesson.goal));
       const targets = el('ul', 'cr-targets');
       const outcomes = new Map((lesson.outcome?.targets ?? []).map(t => [t.targetId, t]));
       for (const target of lesson.targets) {
         const outcome = outcomes.get(target.id), item = el('li');
         item.append(el('span', '', target.label));
         if (outcome) item.append(el('span', `cr-outcome cr-outcome-${outcome.outcome}`, outcome.outcome));
-        if (target.detail) item.append(el('span', 'cr-muted cr-target-detail', target.detail));
         if (outcome?.note) item.append(el('span', 'cr-muted cr-target-detail', `Note: ${outcome.note}`));
         targets.append(item);
       }
-      detail.append(targets);
-      if (lesson.outcome?.summary) detail.append(el('p', 'cr-muted', `Outcome: ${lesson.outcome.summary}`));
-      if (lesson.outcome?.itemIds?.length) detail.append(el('p', 'cr-muted', `${lesson.outcome.itemIds.length} review item${lesson.outcome.itemIds.length === 1 ? '' : 's'} added from this lesson.`));
-      if (lesson.chatMissing) detail.append(el('p', 'cr-muted', 'The session for this lesson was deleted.'));
+      panel.append(targets);
+      if (lesson.outcome?.summary) panel.append(el('p', 'cr-muted', `Outcome: ${lesson.outcome.summary}`));
+      if (lesson.outcome?.itemIds?.length) panel.append(el('p', 'cr-muted', `${lesson.outcome.itemIds.length} review item${lesson.outcome.itemIds.length === 1 ? '' : 's'} added from this lesson.`));
+      if (lesson.chatMissing) panel.append(el('p', 'cr-muted', 'The session for this lesson was deleted.'));
     }
 
-    function unitBlock(parent, course, moduleIndex, unit, unitIndex, rs) {
-      const block = el('div', `cr-unit cr-unit-${unit.status}`); parent.append(block);
-      const head = el('div', 'cr-unit-head'); block.append(head);
-      const open = expanded.has(unit.id) || (course.next.unitId === unit.id && !expanded.has(`closed:${unit.id}`));
-      const name = el('button', 'cr-unit-name'); name.type = 'button'; name.setAttribute('aria-expanded', String(open));
-      name.append(el('span', 'cr-chevron', open ? '▾' : '▸'), el('span', '', `Unit ${moduleIndex + 1}.${unitIndex + 1}: ${unit.title}`));
-      name.addEventListener('click', () => {
-        // The current unit opens by default; remember an explicit close too.
-        if (open) { expanded.delete(unit.id); expanded.add(`closed:${unit.id}`); } else { expanded.add(unit.id); expanded.delete(`closed:${unit.id}`); }
-        saveExpanded(expanded); draw(snapshot);
-      }, { signal: rs });
-      head.append(name);
-      const [label, color] = UNIT_STATUS[unit.status];
-      kit.badge(head, label, color, rs);
+    /** One tile on the side of a unit: an icon-sized square with a caption. */
+    function sideTile(parent, glyph, caption, hint, action, rs, state = '') {
+      const tile = el('button', `cr-node cr-node-tile ${state}`); tile.type = 'button'; tile.title = hint;
+      tile.append(el('span', 'cr-node-face', glyph), el('span', 'cr-node-caption', caption));
+      tile.addEventListener('click', action, { signal: rs });
+      parent.append(tile); return tile;
+    }
+    function unitTile(parent, course, moduleIndex, unit, unitIndex, rs) {
+      const state = STATE_CLASS[unit.status], isNext = course.next.unitId === unit.id;
+      const open = openUnit === null ? isNext : openUnit === unit.id;
+      const wrap = el('div', `cr-unit-tile cr-state-${state}${open ? ' cr-open' : ''}${isNext ? ' cr-next-unit' : ''}`); parent.append(wrap);
+      const head = el('button', 'cr-unit-face'); head.type = 'button'; head.setAttribute('aria-expanded', String(open));
       const done = unit.lessons.filter(l => l.status === 'done' || l.status === 'skipped').length;
-      if (unit.lessons.length) head.append(el('span', 'cr-muted', `${done}/${unit.lessons.length} lessons`));
-      const controls = el('div', 'cr-row-actions'); head.append(controls);
+      const badge = el('span', 'cr-unit-badge', unit.status === 'complete' ? '✓' : unit.status === 'mastered' ? '–' : `${moduleIndex + 1}.${unitIndex + 1}`);
+      if (unit.lessons.length && unit.status !== 'complete') badge.style.setProperty('--cr-progress', `${Math.round((done / unit.lessons.length) * 360)}deg`);
+      const text = el('span', 'cr-unit-text');
+      text.append(el('span', 'cr-unit-title', unit.title), el('span', 'cr-muted', unit.lessons.length ? `${UNIT_STATUS[unit.status][0]} · ${done}/${unit.lessons.length} lessons` : UNIT_STATUS[unit.status][0]));
+      head.append(badge, text);
+      head.addEventListener('click', () => { openUnit = open ? '' : unit.id; pickedLesson = null; draw(snapshot); }, { signal: rs });
+      wrap.append(head);
+      const menuSlot = el('div', 'cr-unit-menu'); wrap.append(menuSlot);
       const started = unit.lessons.some(l => l.status !== 'todo');
-      kit.button(controls, 'Unit options', anchor => {
+      kit.button(menuSlot, 'Unit options', anchor => {
         kit.menu(anchor, [
           !started && !unit.mastered && unit.plan.status !== 'planning' ? { key: 'plan', label: unit.plan.status === 'ready' ? 'Plan lessons again' : 'Plan lessons', onSelect: guarded(() => mutate('plan-unit', { unitId: unit.id })) } : null,
           !started ? { key: 'mastered', label: unit.mastered ? 'Include this unit in the course' : 'I already know this — skip unit', onSelect: guarded(() => mutate('set-unit-mastered', { unitId: unit.id, mastered: !unit.mastered })) } : null,
-          unit.lessons.some(l => l.status === 'done') ? { key: 'exam', label: 'Start an AI examiner session', onSelect: guarded(() => openExam(unit.id)) } : null,
           unit.quiz.status === 'ready' ? { key: 'requiz', label: 'Write a new quiz', onSelect: guarded(() => mutate('generate-quiz', { unitId: unit.id })) } : null,
           unit.status === 'quiz' ? { key: 'waive', label: 'Skip the quiz for this unit', onSelect: guarded(() => mutate('waive-quiz', { unitId: unit.id, waived: true })) } : null,
           unit.quiz.waived ? { key: 'unwaive', label: 'Bring back the unit quiz', onSelect: guarded(() => mutate('waive-quiz', { unitId: unit.id, waived: false })) } : null,
         ], rs);
       }, rs, { variant: 'ghost', icon: icons.more, iconOnly: true, size: 'icon-sm' });
       if (!open) return;
-      const body = el('div', 'cr-unit-body'); block.append(body);
-      if (unit.summary) body.append(el('p', 'cr-muted', unit.summary));
+      const body = el('div', 'cr-unit-open'); wrap.append(body);
       const objectives = el('ul', 'cr-objectives');
       for (const objective of unit.objectives) objectives.append(el('li', '', objective));
       body.append(objectives);
-      if (unit.status === 'planning') body.append(el('p', 'cr-working', 'Planning lessons…'));
-      else if (unit.plan.status === 'failed') body.append(el('p', 'cr-error', unit.plan.error || 'Lesson planning failed.'));
-      else if (unit.status === 'unplanned') body.append(el('p', 'cr-muted', 'Lessons are planned when you reach this unit, from how the earlier lessons went.'));
-      const lessons = el('div', 'cr-lessons'); body.append(lessons);
-      unit.lessons.forEach((lesson, index) => lessonRow(lessons, course, unit, lesson, index, rs));
-      // The quiz belongs to the end of the unit; show it once the lessons are finished or it already exists.
+      if (unit.status === 'planning') body.append(el('p', 'cr-working', 'Planning lessons… this usually takes a minute or two.'));
+      else if (unit.plan.status === 'failed') { const row = el('div', 'cr-next'); body.append(row); row.append(el('span', 'cr-error', unit.plan.error || 'Lesson planning failed.')); kit.button(row, 'Retry planning', guarded(() => mutate('plan-unit', { unitId: unit.id })), rs); }
+      else if (unit.status === 'unplanned') { const row = el('div', 'cr-next'); body.append(row); row.append(el('span', 'cr-muted', 'Lessons are planned when you reach this unit, from how the earlier lessons went.')); if (!unit.mastered) kit.button(row, 'Plan lessons now', guarded(() => mutate('plan-unit', { unitId: unit.id })), rs); }
+      const nodes = el('div', 'cr-nodes'); body.append(nodes);
+      const picked = unit.lessons.find(l => l.id === pickedLesson) ?? unit.lessons.find(l => l.id === course.next.lessonId) ?? null;
+      unit.lessons.forEach((lesson, index) => {
+        const node = el('button', `cr-node cr-lesson-node cr-lesson-${lesson.status}${lesson.id === course.next.lessonId ? ' cr-node-next' : ''}${picked?.id === lesson.id ? ' cr-node-picked' : ''}`); node.type = 'button';
+        node.title = `${lesson.title} — ${LESSON_STATUS[lesson.status]}`; node.setAttribute('aria-label', `Lesson ${index + 1}: ${lesson.title}, ${LESSON_STATUS[lesson.status]}`);
+        node.append(el('span', 'cr-node-face', lesson.status === 'done' ? '✓' : lesson.kind === 'repair' ? '↺' : String(index + 1)));
+        node.addEventListener('click', () => { pickedLesson = lesson.id; openUnit = unit.id; draw(snapshot); }, { signal: rs });
+        node.addEventListener('dblclick', guarded(() => openLesson(lesson.id)), { signal: rs });
+        nodes.append(node);
+      });
+      // The unit's own tools sit beside its lessons.
+      const anyDone = unit.lessons.some(l => l.status === 'done');
+      if (unit.items.total) sideTile(nodes, 'Aa', 'Practice', `Practise this unit's ${unit.items.total} items (does not change the review schedule)`, () => practiseUnit(course, unit), rs, unit.items.due ? 'cr-node-due' : '');
+      if (anyDone) sideTile(nodes, '☰', 'Review', 'Everything this unit covered, in one place', () => reviewUnit(course, unit), rs);
       if (unit.status === 'quiz' || unit.status === 'complete' || unit.quiz.status !== 'none') {
-        const row = el('div', 'cr-quiz-row'); body.append(row);
-        row.append(el('span', 'cr-glyph', unit.quiz.passed ? '●' : '◇'), el('span', 'cr-lesson-title', 'Unit quiz'));
-        if (unit.quiz.waived) row.append(el('span', 'cr-muted', 'skipped'));
-        const controls2 = el('div', 'cr-row-actions'); row.append(controls2);
-        quizControls(controls2, unit, rs, false);
-        for (const exam of unit.exams) {
-          const examRow = el('div', 'cr-quiz-row'); body.append(examRow);
-          examRow.append(el('span', 'cr-glyph', exam.report ? '●' : '◐'), el('span', 'cr-lesson-title', 'AI examiner session'));
-          if (exam.report) examRow.append(el('span', 'cr-muted', exam.report.summary));
-          const examControls = el('div', 'cr-row-actions'); examRow.append(examControls);
-          kit.button(examControls, 'Open', () => ctx.app.openSession(exam.chatId), rs, { variant: 'ghost' });
-        }
+        const q = unit.quiz, label = q.status === 'generating' ? 'Writing…' : q.attempts.length ? `Quiz ${percent(q.attempts.at(-1).score)}` : 'Quiz';
+        sideTile(nodes, q.passed ? '✓' : '?', label, q.status === 'ready' ? 'Take the unit quiz' : q.status === 'generating' ? 'The quiz is being written' : 'Write the unit quiz', guarded(async () => {
+          if (q.status === 'ready') openQuiz({ ctx, kit, unitId: unit.id, signal, onChanged: () => { void refresh(); }, startLesson: openLesson });
+          else if (q.status !== 'generating') await mutate('generate-quiz', { unitId: unit.id });
+        }), rs, q.passed ? 'cr-lesson-done' : unit.status === 'quiz' ? 'cr-node-next' : '');
+        if (q.error) body.append(el('p', 'cr-error', q.error));
       }
+      if (anyDone) sideTile(nodes, '✎', 'Examiner', 'A practice session where the AI examines you on this unit', guarded(() => openExam(unit.id)), rs);
+      for (const exam of unit.exams) sideTile(nodes, exam.report ? '✓' : '…', 'Exam', exam.report?.summary ?? 'Open this examiner session', () => ctx.app.openSession(exam.chatId), rs, exam.report ? 'cr-lesson-done' : '');
+      if (picked) lessonDetail(body, course, unit, picked, unit.lessons.indexOf(picked), rs);
     }
 
-    // The most recently used course is open unless it was explicitly closed.
-    function courseCard(course, rs, openByDefault) {
-      const card = el('section', 'cr-course'); list.append(card);
-      const open = expanded.has(course.id) || (openByDefault && !expanded.has(`closed:${course.id}`));
-      const head = el('div', 'cr-course-head'); card.append(head);
-      const name = el('button', 'cr-course-name'); name.type = 'button'; name.setAttribute('aria-expanded', String(open));
-      name.append(el('span', 'cr-chevron', open ? '▾' : '▸'), el('span', '', course.title));
-      name.addEventListener('click', () => {
-        if (open) { expanded.delete(course.id); expanded.add(`closed:${course.id}`); } else { expanded.add(course.id); expanded.delete(`closed:${course.id}`); }
-        saveExpanded(expanded); draw(snapshot);
-      }, { signal: rs });
-      head.append(name);
-      if (course.status === 'list') kit.badge(head, 'Vocabulary list', undefined, rs);
-      else if (course.status !== 'intake') kit.badge(head, SUBJECT_LABELS[course.subject] ?? course.subject, undefined, rs);
-      if (course.archived) kit.badge(head, 'Archived', undefined, rs);
+    function courseMap(course, rs) {
+      const layout = el('div', 'cr-map'); list.append(layout);
+      const rail = el('aside', 'cr-rail'), path = el('div', 'cr-path'); layout.append(rail, path);
+      const head = el('div', 'cr-course-head'); rail.append(head);
+      head.append(el('h2', 'cr-course-name', course.title));
       const controls = el('div', 'cr-row-actions'); head.append(controls);
-      kit.button(controls, 'Course options', anchor => {
-        kit.menu(anchor, [
-          { key: 'rename', label: 'Rename…', onSelect: () => renameDialog(course) },
-          course.status !== 'intake' ? { key: 'items', label: 'Review items…', onSelect: () => browse(course) } : null,
-          course.profile ? { key: 'profile', label: 'View learner profile', onSelect: () => profileDialog(course) } : null,
-          course.intakeChatId ? { key: 'intake', label: 'Open the setup session', onSelect: () => ctx.app.openSession(course.intakeChatId) } : null,
-          { key: 'archive', label: course.archived ? 'Unarchive' : 'Archive', onSelect: guarded(() => mutate('update-course', { courseId: course.id, archived: !course.archived })) },
-          { key: 'delete', label: 'Delete…', onSelect: () => deleteDialog(course) },
-        ], rs);
-      }, rs, { variant: 'ghost', icon: icons.more, iconOnly: true, size: 'icon-sm' });
+      kit.button(controls, 'Course options', anchor => courseMenu(course, anchor, rs), rs, { variant: 'ghost', icon: icons.more, iconOnly: true, size: 'icon-sm' });
+      rail.append(el('p', 'cr-goal', course.goal));
+      if (course.status === 'intake') { rail.append(el('p', 'cr-muted', 'Setting up: finish the short assessment and approve the outline in the setup session.')); nextStep(rail, course, rs); return; }
       if (course.status === 'list') {
-        const row = el('div', 'cr-next'); card.append(row);
         const r = course.review;
-        row.append(el('span', r.due || r.fresh ? 'cr-due' : 'cr-muted', r.total ? `${r.total} items · ${r.due} due · ${r.fresh} new today` : 'No entries yet.'));
+        rail.append(el('p', r.due || r.fresh ? 'cr-due' : 'cr-muted', r.total ? `${r.total} items · ${r.due} due · ${r.fresh} new today` : 'No entries yet.'));
+        const row = el('div', 'cr-rail-actions'); rail.append(row);
         if (r.due || r.fresh) kit.button(row, 'Review', () => review(course), rs, { variant: 'default', icon: icons.next });
         kit.button(row, r.total ? 'Browse and add' : 'Add entries', () => browse(course), rs, r.total ? {} : { variant: 'default' });
+        path.append(el('p', 'cr-muted', 'A vocabulary list has no lessons. Review it here, or add its words to a course later.'));
         return;
       }
-      if (course.status === 'intake') card.append(el('p', 'cr-goal', course.goal), el('p', 'cr-muted', 'Setting up: finish the short assessment and approve the outline in the setup session. The course appears here once the outline is saved.'));
-      else {
-        card.append(el('p', 'cr-goal', course.goal));
-        const p = course.progress, progress = el('div', 'cr-progress'), bar = el('div', 'cr-bar'), fill = el('i');
-        fill.style.width = `${p.unitsTotal ? (p.unitsDone / p.unitsTotal) * 100 : 0}%`; bar.append(fill);
-        progress.append(bar, el('span', 'cr-muted', `${p.unitsDone} of ${p.unitsTotal} units · ${p.lessonsDone} lesson${p.lessonsDone === 1 ? '' : 's'} done`));
-        card.append(progress);
-        if (course.review.total) {
-          const r = course.review, reviewRow = el('div', 'cr-review-row'); card.append(reviewRow);
-          reviewRow.append(el('span', r.due ? 'cr-due' : 'cr-muted', r.due ? `${r.due} of ${r.total} review items due. Your next lesson opens with some of them, or review now.` : `${r.total} review items, none due.`));
-          if (r.due || r.fresh) kit.button(reviewRow, 'Review now', () => review(course), rs);
-          kit.button(reviewRow, 'Items', () => browse(course), rs, { variant: 'ghost' });
-        }
-      }
-      nextStep(card, course, rs);
-      if (!open || course.status === 'intake') return;
+      const p = course.progress, bar = el('div', 'cr-bar'), fill = el('i');
+      fill.style.width = `${p.unitsTotal ? (p.unitsDone / p.unitsTotal) * 100 : 0}%`; bar.append(fill);
+      rail.append(bar, el('p', 'cr-muted', `${p.unitsDone} of ${p.unitsTotal} units · ${p.lessonsDone} lesson${p.lessonsDone === 1 ? '' : 's'} done`));
+      nextStep(rail, course, rs);
+      const daily = el('div', 'cr-daily'); rail.append(daily);
+      const r = course.review;
+      daily.append(el('span', 'cr-daily-count', String(r.due)), el('span', 'cr-muted', r.total ? `of ${r.total} items due for review` : 'review items so far'));
+      const row = el('div', 'cr-rail-actions'); rail.append(row);
+      if (r.due || r.fresh) kit.button(row, 'Start review', () => review(course), rs);
+      if (r.total) kit.button(row, 'All items', () => browse(course), rs, { variant: 'ghost' });
+      const index = el('nav', 'cr-module-index'); rail.append(index);
       course.modules.forEach((module, moduleIndex) => {
-        const section = el('div', 'cr-module'); card.append(section);
-        section.append(el('h3', 'cr-module-title', `Module ${moduleIndex + 1}: ${module.title}`));
-        if (module.summary) section.append(el('p', 'cr-muted', module.summary));
-        module.units.forEach((unit, unitIndex) => unitBlock(section, course, moduleIndex, unit, unitIndex, rs));
+        const section = el('section', 'cr-module'); path.append(section);
+        section.append(el('h3', 'cr-module-title', `Module ${moduleIndex + 1} · ${module.title}`));
+        if (module.summary) section.append(el('p', 'cr-muted cr-module-summary', module.summary));
+        const track = el('div', 'cr-track'); section.append(track);
+        module.units.forEach((unit, unitIndex) => unitTile(track, course, moduleIndex, unit, unitIndex, rs));
+        const finished = module.units.filter(u => u.status === 'complete' || u.status === 'mastered').length;
+        const link = el('button', 'cr-module-link'); link.type = 'button';
+        link.append(el('span', '', `${moduleIndex + 1}  ${module.title}`), el('span', 'cr-muted', `${finished}/${module.units.length}`));
+        link.addEventListener('click', () => section.scrollIntoView({ behavior: 'smooth', block: 'start' }), { signal: rs });
+        index.append(link);
       });
     }
 
@@ -338,14 +340,24 @@ export function activate(ctx) {
       const courses = [...state.courses].filter(c => showArchived || !c.archived).sort((a, b) => b.updatedAt - a.updatedAt);
       archivedButton.slot.hidden = !state.courses.some(c => c.archived);
       const dueAll = state.review.due + state.review.fresh;
-      reviewAll.slot.hidden = !Object.keys(state.courses).length; reviewAll.update({ label: dueAll ? `Review (${dueAll})` : 'Review', disabled: !dueAll });
+      reviewAll.slot.hidden = courses.length < 2; reviewAll.update({ label: dueAll ? `Review everything (${dueAll})` : 'Review everything', disabled: !dueAll });
       if (!courses.length) {
         const empty = el('div', 'cr-empty');
         empty.append(el('p', '', state.courses.length ? 'All your courses are archived.' : 'No courses yet.'),
           el('p', 'cr-muted', 'A course is a sequence of modules, units and lessons planned from what you already know. Each lesson opens with a short review of earlier material, and each unit ends with a quiz.'));
         list.append(empty); return;
       }
-      for (const course of courses) courseCard(course, rs, course === courses[0]);
+      const current = courses.find(c => c.id === focusedCourse) ?? courses[0];
+      if (courses.length > 1) {
+        const tabs = el('div', 'cr-tabs'); tabs.setAttribute('role', 'tablist'); list.append(tabs);
+        for (const course of courses) {
+          const tab = el('button', `cr-tab${course === current ? ' cr-tab-active' : ''}`, course.title); tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(course === current));
+          if (course.review.due) tab.append(el('span', 'cr-tab-due', String(course.review.due)));
+          tab.addEventListener('click', () => focus(course.id), { signal: rs });
+          tabs.append(tab);
+        }
+      }
+      courseMap(current, rs);
     }
     observe((state, loadError) => {
       if (signal.aborted) return;
@@ -491,6 +503,7 @@ export function activate(ctx) {
   registrations.push(ctx.placeAction({ id: 'next-lesson-top-bar', actionId: 'next-lesson', location: 'top-bar', sessions: ['teaching'] }));
   registrations.push(ctx.registerSettings(mountSettings));
   registrations.push(registerSayBlock(ctx, kit, speech));
+  registrations.push(registerSentenceBlock(ctx, kit, speech));
   registrations.push(ctx.onNotification(event => { if ((!event.pluginId || event.pluginId === ctx.manifest.id) && event.topic === 'changed') void refresh(); }));
   registrations.push(ctx.onResync(() => { void refresh(); }));
   registrations.push(ctx.onAppEvent(event => { if (event.type === 'chats-changed') void refresh(); }));

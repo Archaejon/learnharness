@@ -18,6 +18,10 @@ A layer above the single teaching session:
 - **Vocabulary lists** hold items without lessons, for words gathered elsewhere: add them by hand or paste tab-separated lines exported from a spreadsheet or another flashcard app.
 - **Speech**: words and phrases can be played aloud in reviews, in the item browser, and inside lessons through a `say` code fence the teacher writes around new phrases (`hidden` makes a listening item).
 
+- **The course page is a map.** Modules run down a path; each unit is a tile that opens to show its lessons as numbered nodes, with the unit's own tools beside them: **Practice** (every review item of the unit once, without touching the schedule), **Review** (objectives, each lesson's targets, outcomes, summary and items on one page), **Quiz** and **Examiner**. A rail on the left holds the next step, the items due for review and a module index.
+- **Course sessions are contained.** Lessons, setup and examiner sessions are started with `listed: false`, so they do not appear in the sidebar's session list; they are opened from the course map, and each carries a *Course* button back.
+- **Sentence blocks** (language courses): the teacher writes model sentences in a `sentence` fence, marking blocks as `[text]n` on the target, reading and meaning lines. The lesson shows them in matching colours; pointing at a block lights its counterparts. With `build`, only the meaning is shown and the learner assembles the sentence before revealing it. The format and the rhythm (whole sentence, blocks, recall, recombine) are in `prompts.cjs`; the renderer is `sentence.js`.
+
 ## Deliberate differences from the teaching theory
 
 [The teaching theory](teaching-methodology.md) says the plan tree's resolution must not leak into the lesson and that planning searches for the minimal tree from current understanding to the goal. Courses keeps both inside a lesson and adds a coarser, durable frame around lessons:
@@ -29,13 +33,14 @@ A layer above the single teaching session:
 
 ## How it uses the host
 
-Everything is done through the plugin API. Three additions were needed (all additive, documented in the [authoring guide](plugin-authoring.md) and generated reference):
+Everything is done through the plugin API. Four additions were needed (all additive, documented in the [authoring guide](plugin-authoring.md) and generated reference):
 
 | Addition | Why Courses needs it |
 | --- | --- |
 | `ctx.app.startSession({prompt, title?, kind?})` (frontend) | A plugin could open a session but not create one. Creates the record, stages the opening learner message through the existing same-window stash, resolves the ID without navigating, so the plugin can bind the session to a lesson before the first turn runs. |
 | `registerInstructions({agents, text(context)})` (backend) | Instructions were static text for every session. A function of the frozen `{chatId, agent}` lets Courses give doctrine only to sessions it started, and different doctrine to the prober and the teacher. Ordinary sessions are unchanged. |
 | `PluginAction.hidden` (frontend) | Session top-bar buttons (*Course*, *Next lesson*) should exist only in sessions the plugin started, not appear disabled everywhere. |
+| `startSession({listed: false})` / `ChatRecord.unlisted` | Keeps course sessions out of the sidebar list; the course map is where they are opened. |
 
 Per session, the plugin contributes:
 
@@ -58,6 +63,8 @@ Subject style is one of `language`, `text-study`, `maths-science` or `general`, 
 Lesson warm-ups and the trainer share one schedule. Warm-up and quiz results use day-granular settings (no minute-scale learning steps); the trainer uses the configured learning and relearning steps.
 
 Typed answers (trainer and quiz) are compared without case, punctuation, Latin diacritics or Arabic/Hebrew pointing. That is deliberately lenient about transliteration marks; the learner can overrule the matcher in a quiz and always chooses the rating in the trainer.
+
+The item browser's **Import vocabulary…** dialog takes pasted lines or an Anki deck package (`.apkg`). For a package the learner picks the deck and note type, then says which field holds the word, the meaning and (optionally) the transliteration, example and example meaning; each note becomes one vocabulary item, and words already in the list are skipped. `plugins/courses/src/anki.cjs` reads the package (a ZIP holding a SQLite collection, opened with `node:sqlite`) in the plugin backend. Limits: the file may be at most 20 MB; audio and images are not imported; Anki's scheduling history is not carried over, so every imported item starts as new; card templates are ignored, so a note with several cards is still one item; formatting is reduced to plain text and cloze deletions to their answers; at most 5,000 notes are imported at a time.
 
 ## Speech
 
@@ -82,5 +89,5 @@ Lesson planning and quiz writing are `ctx.workers` tasks on the strong slot by d
 - Lesson completion depends on the teacher calling `course_lesson_complete`. If a session ends without it, use **Mark as done** or **Repeat lesson** on the Courses page.
 - A unit can be planned again only before its first lesson starts.
 - The fixed quiz does not use a model to grade open answers; they are self-marked against the model answer. Use the examiner session for model-judged practice.
-- Imported vocabulary needs a term and a meaning per line; Anki `.apkg` packages are not read.
+- Imported vocabulary needs a term and a meaning per entry.
 - Paged lessons (Settings → Appearance) are a separate host change; see [architecture](architecture.md).

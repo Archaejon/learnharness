@@ -84,7 +84,7 @@ function buildCard(state, item, now, random) {
 function scopeItems(state, scope) {
   const archived = new Set(state.courses.filter(c => c.archived).map(c => c.id));
   const known = new Set(state.courses.map(c => c.id));
-  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId));
+  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId) && (!scope?.unitId || i.unitId === scope.unitId));
 }
 function newToday(state, now) {
   const { start, end } = scheduler.dayBounds(now, state.settings.dayStart);

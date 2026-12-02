@@ -11,6 +11,16 @@ const dueText = item => {
   return item.schedule.due - Date.now() < 1.5 * 86400000 ? 'Due tomorrow' : `Due in ${days} days`;
 };
 
+const MAX_ANKI_BYTES = 20_000_000;
+/** A chosen file as base64, for the JSON-only backend call. */
+async function fileBase64(file) {
+  if (file.size > MAX_ANKI_BYTES) throw new Error('That file is larger than 20 MB. Export a smaller deck from Anki, or export without media.');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+}
+
 export function openItems({ ctx, kit, speech, course, signal, onChanged, review }) {
   let handle;
   handle = ctx.ui.openSurface({ title: `Review items: ${course.title}`, background: 'opaque', onClose: () => { speech.stop(); onChanged?.(); }, content: (container, hostSignal) => {
@@ -71,18 +81,65 @@ export function openItems({ ctx, kit, speech, course, signal, onChanged, review 
     }
     function importDialog() {
       kit.dialog('Import vocabulary', s, ({ root: body, actions, signal: ds, run, close }) => {
-        body.append(el('p', 'cr-muted', 'One entry per line: word, meaning, then optionally transliteration, example and example meaning. Separate columns with a tab (as exported by spreadsheet and flashcard apps), or with " | " or ";". Words already in this list are skipped.'));
+        const intro = el('p', 'cr-muted', 'One entry per line: word, meaning, then optionally transliteration, example and example meaning. Separate columns with a tab (as exported by spreadsheet and flashcard apps), or with " | " or ";". Words already in this list are skipped.');
+        body.append(intro);
         const text = kit.field(body, 'Entries', '', 'textarea'); text.dir = 'auto'; text.setAttribute('data-plugin-initial-focus', '');
         text.placeholder = 'بيت | house | bēt\nشو أخبارك؟ | how are you? | šū ʾaxbārak';
         const lang = kit.field(body, 'Language tag (for audio)', course.language ?? ''); lang.placeholder = 'ar-SY, fa-IR, he…';
-        const result = el('p', 'cr-muted'); body.append(result);
+        const file = kit.field(body, 'Choose Anki file (.apkg)…', '', 'file'); file.accept = '.apkg';
+        const deck = el('div', 'cr-anki'), result = el('p', 'cr-muted'); body.append(deck, result);
+        const report = outcome => `Added ${outcome.added}, skipped ${outcome.skipped} already present. Not imported: ${outcome.problems.slice(0, 5).join(' ')}${outcome.problems.length > 5 ? ` …and ${outcome.problems.length - 5} more.` : ''}`;
+        let anki = null; // once a package is chosen: () => the anki-import input
+        file.addEventListener('change', run(async () => {
+          const chosenFile = file.files?.[0];
+          anki = null; deck.replaceChildren(); result.textContent = '';
+          intro.hidden = text.parentElement.hidden = !!chosenFile;
+          if (!chosenFile) return;
+          anki = () => { throw new Error('The Anki file is still being read.'); };
+          try {
+            const preview = await ctx.call('anki-preview', { base64: await fileBase64(chosenFile) });
+            if (ds.aborted || file.files?.[0] !== chosenFile) return;
+            anki = ankiFields(deck, preview);
+          } catch (cause) { if (file.files?.[0] === chosenFile) { anki = null; intro.hidden = text.parentElement.hidden = false; try { file.value = ''; } catch { /* the choice stays shown */ } } throw cause; }
+        }), { signal: ds });
         kit.button(actions, 'Import', run(async () => {
-          const outcome = await ctx.call('import-items', { courseId: course.id, text: text.value, language: lang.value });
+          const outcome = anki
+            ? await ctx.call('anki-import', { courseId: course.id, language: lang.value, ...anki() })
+            : await ctx.call('import-items', { courseId: course.id, text: text.value, language: lang.value });
           if (ds.aborted) return;
           await changed();
-          if (outcome.problems.length) { result.textContent = `Added ${outcome.added}, skipped ${outcome.skipped} already present. Not imported: ${outcome.problems.slice(0, 5).join(' ')}${outcome.problems.length > 5 ? ` …and ${outcome.problems.length - 5} more.` : ''}`; text.value = ''; }
+          if (outcome.problems.length) { result.textContent = report(outcome); text.value = ''; }
           else close();
         }), ds, { variant: 'default' });
+      });
+    }
+    /** Shows what an Anki package holds and which of its fields go where; returns a reader for the choices. */
+    function ankiFields(parent, preview) {
+      const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+      parent.append(el('p', 'cr-muted', [`${count(preview.decks.length, 'deck')} · ${count(preview.noteCount, 'note')}. Each note becomes one vocabulary item; words already in this list are skipped.`, ...preview.notices].join(' ')));
+      // Browsers report the live choice as select.value; fall back to the option list where that is not implemented.
+      const picked = select => { const options = [...select.querySelectorAll('option')]; return options.some(option => option.value === select.value) ? select.value : (options.find(option => option.selected === true || option.hasAttribute('selected')) ?? options[0])?.value ?? ''; };
+      const choice = (into, label, options, selected) => {
+        const select = kit.field(into, label, '', 'select');
+        for (const [value, name] of options) { const option = Object.assign(el('option', '', name), { value: String(value) }); option.dir = 'auto'; if (String(value) === String(selected ?? '')) option.setAttribute('selected', ''); select.append(option); }
+        return select;
+      };
+      const deckChoice = preview.decks.length > 1 ? choice(parent, 'Deck', [['', 'All decks'], ...preview.decks.map(d => [d.name, d.name])], '') : null;
+      const typeChoice = preview.fieldSets.length > 1 ? choice(parent, 'Note type', preview.fieldSets.map((set, index) => [index, `${set.name} (${count(set.count, 'note')})`]), 0) : null;
+      const mapping = el('div'); parent.append(mapping);
+      const TARGETS = [['term', 'Word or phrase'], ['meaning', 'Meaning'], ['reading', 'Transliteration (optional)'], ['example', 'Example (optional)'], ['exampleMeaning', 'Example meaning (optional)']];
+      let selects = {};
+      const setIndex = () => typeChoice ? Number(picked(typeChoice)) || 0 : 0;
+      const drawMapping = () => {
+        const set = preview.fieldSets[setIndex()];
+        mapping.replaceChildren(); selects = {};
+        const fields = set.fieldNames.map((name, index) => [index, set.sample[index] ? `${name}: ${set.sample[index]}` : name]);
+        for (const [key, label] of TARGETS) selects[key] = choice(mapping, label, key === 'term' || key === 'meaning' ? fields : [['', 'None'], ...fields], set.suggested?.[key] ?? (key === 'term' ? 0 : key === 'meaning' ? Math.min(1, fields.length - 1) : ''));
+      };
+      typeChoice?.addEventListener('change', drawMapping); drawMapping();
+      return () => ({
+        token: preview.token, fieldSetIndex: setIndex(), ...(deckChoice && picked(deckChoice) ? { deckName: picked(deckChoice) } : {}),
+        mapping: Object.fromEntries(Object.entries(selects).map(([key, select]) => [key, picked(select)]).filter(([, value]) => value !== '').map(([key, value]) => [key, Number(value)])),
       });
     }
     function draw() {

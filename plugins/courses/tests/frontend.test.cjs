@@ -92,18 +92,18 @@ test('new course → intake session → outline → planned unit → lesson → 
   await f.host.tool(f.started[0].id, 'teacher', 'course_save_outline', outline());
   await f.notify();
   assert.match(f.container.textContent, /Damascene Arabic/); assert.match(f.container.textContent, /Planning the lessons of “Suffixes on nouns”/);
-  assert.match(f.container.textContent, /Module 1: Suffixes[\s\S]*Unit 1\.1: Suffixes on nouns[\s\S]*Unit 2\.1: The verb come/);
+  assert.match(f.container.textContent, /Module 1 · Suffixes[\s\S]*1\.1Suffixes on nouns[\s\S]*Module 2 · Past narration[\s\S]*The verb come/);
   assert.match(f.container.textContent, /Already known/);
   await f.host.finish(f.host.pendingTask('plan-unit-v1').id, 'succeeded', unitPlan());
   await f.notify();
   assert.match(f.container.textContent, /0 of 3 units|1 of 3 units/);
-  await f.click(/^Start lesson: One suffix set$/);
+  await f.click('Start next lesson');
   assert.equal(f.started.length, 2); assert.equal(f.started[1].kind, undefined);
   assert.equal(f.started[1].title, '1.1.1 One suffix set');
   const lessonChat = f.started[1].id;
   assert.match(f.host.instructionsFor(lessonChat, 'teacher')[0], /T1: my \/ your/);
-  assert.ok(f.button(/^Continue lesson: One suffix set$/), 'an in-progress lesson is resumed, not restarted');
-  await f.click(/^Continue lesson: One suffix set$/);
+  assert.match(f.container.textContent, /Suffixes on nouns · One suffix set/);
+  await f.click('Continue lesson'); // an in-progress lesson is resumed, not restarted
   assert.equal(f.started.length, 2); assert.equal(f.opened.at(-1), lessonChat);
 
   // Session top-bar buttons exist only in sessions the plugin started.
@@ -119,8 +119,30 @@ test('new course → intake session → outline → planned unit → lesson → 
   assert.match(f.host.instructionsFor(f.started[2].id, 'prober')[0], /Carried over[\s\S]*his \/ her — shaky: slow/);
   // Lesson details expand to show targets and outcomes.
   await f.notify();
-  await f.click(/1\. One suffix set/);
+  // The unit tile shows lessons as nodes; picking one shows its targets and outcomes.
+  const nodes = [...f.container.querySelectorAll('.cr-lesson-node')];
+  assert.deepEqual(nodes.map(n => n.textContent), ['✓', '2']);
+  assert.ok(nodes[1].classList.contains('cr-node-next'));
+  nodes[0].click(); await f.settle();
+  assert.match(f.container.textContent, /Lesson 1: One suffix set/);
   assert.match(f.container.textContent, /his \/ hershaky/); assert.match(f.container.textContent, /1 review item added from this lesson/);
+  // Course sessions are kept out of the sidebar's session list.
+  assert.ok(f.started.every(session => session.listed === false));
+  // Practice beside the lessons: every item of the unit, no ratings, no schedule change.
+  const before = JSON.stringify((await f.host.call('list-items', { courseId: (await f.host.call('get-state')).courses[0].id })).map(i => i.schedule));
+  f.container.querySelector('.cr-node-tile').click(); await f.settle();
+  const practice = () => [...f.document.querySelectorAll('[role=dialog]')].find(d => d.getAttribute('aria-label') === 'Review');
+  assert.match(practice().textContent, /Practice: Suffixes on nouns/); assert.match(practice().textContent, /1 of 1 · practice does not change your review schedule/);
+  await f.click('Show answer', practice());
+  assert.equal(f.buttons(practice()).some(b => b.textContent === 'Good'), false, 'no ratings in practice');
+  await f.click('Finish', practice());
+  assert.match(practice().textContent, /That was all 1 items of this unit/);
+  await f.click('Close', practice());
+  assert.equal(JSON.stringify((await f.host.call('list-items', { courseId: (await f.host.call('get-state')).courses[0].id })).map(i => i.schedule)), before);
+  // The whole unit on one page.
+  [...f.container.querySelectorAll('.cr-node-tile')].find(t => t.textContent.includes('Review')).click(); await f.settle();
+  const review = () => [...f.document.querySelectorAll('[role=dialog]')].find(d => d.getAttribute('aria-label').startsWith('Unit review'));
+  assert.match(review().textContent, /What this unit is for[\s\S]*Attach every pronoun suffix[\s\S]*1\. One suffix set[\s\S]*my \/ yoursecure[\s\S]*Done\.[\s\S]*بيتي[\s\S]*2\. Plural suffixes[\s\S]*Not taken yet\./);
 });
 
 test('the unit quiz screen: answer, feedback, score, review lesson after a fail', async t => {
@@ -148,7 +170,7 @@ test('the unit quiz screen: answer, feedback, score, review lesson after a fail'
     { type: 'choice', prompt: 'Second choice question', options: ['one', 'two', 'three'], correct: 1, explanation: 'One.', objective: 2 },
   ] });
   await f.notify();
-  await f.click(/^Take unit quiz: Suffixes on nouns$/);
+  await f.click('Take unit quiz');
   const quiz = () => f.document.querySelector('[role=dialog]');
   assert.match(quiz().textContent, /4 questions · pass mark 80%/);
   await f.click('Start quiz', quiz());
@@ -182,7 +204,7 @@ test('the unit quiz screen: answer, feedback, score, review lesson after a fail'
   assert.equal(quiz(), null, 'the quiz closes when the review lesson starts');
   assert.match(f.started.at(-1).title, /Review before retaking the quiz/);
   await f.notify();
-  assert.match(f.container.textContent, /Unit quiz \(38%\)/);
+  assert.match(f.container.textContent, /Quiz 38%/);
 });
 
 test('settings rows save through the backend and report validation errors', async t => {
@@ -204,7 +226,7 @@ test('a vocabulary list: create, import through the item browser, then review in
   f.dialog().querySelectorAll('input')[1].value = 'ar-SY';
   await f.click('Create', f.dialog());
   assert.equal(f.dialog(), null);
-  assert.match(f.container.textContent, /Damascene wordsVocabulary list/); assert.match(f.container.textContent, /No entries yet\./);
+  assert.match(f.container.textContent, /Damascene words[\s\S]*No entries yet\./);
   await f.click('Add entries');
   const browser = () => [...f.document.querySelectorAll('[role=dialog]')].find(d => d.getAttribute('aria-label').startsWith('Review items'));
   assert.match(browser().textContent, /No review items yet/);
@@ -263,4 +285,27 @@ test('say blocks in lessons: text always, a play button only while speech is on'
   assert.equal(c.querySelector('button'), null); assert.equal(c.textContent, 'شو');
   shown.cleanup(); hidden.cleanup();
   assert.equal(shown.c.children.length, 0);
+});
+
+test('sentence blocks: matching coloured blocks, and a build prompt that hides the answer until asked', async t => {
+  const f = await fixture(t);
+  const source = 'target: [كيف]1 [حضرتك]2؟\nreading: [keef]1 [ḥaḍərtak]2?\nmeaning: [How]1 are [you]2?\nliteral: How your-presence?\ntags: formal, to a man\n';
+  const mount = meta => { const c = f.document.createElement('div'); f.document.body.append(c); f.codeBlocks.sentence.mount(c, { language: 'sentence', source, meta, incomplete: false, signal: new AbortController().signal }); return c; };
+  const shown = mount('lang=ar-SY');
+  const blocks = [...shown.querySelectorAll('.cr-block')];
+  assert.deepEqual(blocks.map(b => [b.textContent, b.dataset.block]), [['How', '1'], ['you', '2'], ['كيف', '1'], ['حضرتك', '2'], ['keef', '1'], ['ḥaḍərtak', '2']]);
+  assert.equal(blocks[0].style.color, blocks[2].style.color); assert.notEqual(blocks[0].style.color, blocks[1].style.color);
+  assert.equal(shown.querySelector('.cr-sentence-meaning').textContent, 'How are you?', 'words without a counterpart stay, uncoloured');
+  assert.equal(blocks[2].title, 'keef', 'pointing at a block shows how it is read');
+  assert.match(shown.textContent, /formalto a man/); assert.match(shown.textContent, /Literally: How your-presence\?/);
+  assert.equal(shown.querySelector('.cr-sentence-target').lang, 'ar-SY');
+  const build = mount('lang=ar-SY build');
+  assert.equal(build.querySelector('.cr-sentence-answer').hidden, true);
+  assert.match(build.textContent, /Put it together and say it aloud/);
+  [...build.querySelectorAll('button')].find(b => b.textContent === 'Show answer').click(); await f.settle();
+  assert.equal(build.querySelector('.cr-sentence-answer').hidden, false);
+  // Unfinished or malformed blocks fall back to their text.
+  const raw = f.document.createElement('div');
+  f.codeBlocks.sentence.mount(raw, { language: 'sentence', source: 'just words', meta: '', incomplete: false, signal: new AbortController().signal });
+  assert.equal(raw.textContent, 'just words');
 });
