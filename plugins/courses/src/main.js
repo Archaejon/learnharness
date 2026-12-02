@@ -22,9 +22,19 @@ export function activate(ctx) {
   let snapshot = null, refreshing = null, refreshAgain = false;
   const speech = createSpeech(ctx, () => snapshot?.settings);
   const observers = new Set(), registrations = [];
+  // Which course the Courses page shows, shared with the sidebar's course list.
+  const FOCUS_KEY = 'lh.courses.focused';
+  let focusedId = (() => { try { return globalThis.localStorage.getItem(FOCUS_KEY); } catch { return null; } })();
+  const setFocused = id => { focusedId = id; try { globalThis.localStorage.setItem(FOCUS_KEY, id); } catch { /* convenience only */ } ctx.refreshActions?.(); };
+  // The sidebar asks the Courses page to do something; kept until the page is mounted.
+  const pageCommands = new Set(); let pendingCommand = null;
+  const sendCommand = command => { if (pageCommands.size) { for (const handle of pageCommands) handle(command); } else pendingCommand = command; };
+  const startedAtHome = ctx.app.pathname() === '/'; let landed = false;
   const publish = value => {
     if (!value || ctx.signal.aborted || (snapshot && value.revision < snapshot.revision)) return;
     snapshot = value; ctx.refreshActions?.(); speech.settingsChanged();
+    // Courses are the app's main focus: a launch that lands on the host's home goes to the course map instead.
+    if (!landed) { landed = true; if (startedAtHome && ctx.app.pathname() === '/' && value.courses.some(c => !c.archived)) ctx.app.openView('home'); }
     for (const observer of observers) observer(value);
   };
   const report = error => { for (const observer of observers) observer(null, message(error)); };
@@ -177,12 +187,15 @@ export function activate(ctx) {
 
     // ── the course map: units as tiles on a path, lessons as nodes inside them ──
     const STATE_CLASS = { mastered: 'skip', unplanned: 'locked', planning: 'busy', ready: 'ready', 'in-progress': 'current', quiz: 'current', complete: 'done' };
-    let focusedCourse = (() => { try { return globalThis.localStorage.getItem('lh.courses.focused'); } catch { return null; } })();
+    let focusedCourse = focusedId;
     let openUnit = null, pickedLesson = null;
     const lessonProgress = new Map(); // session ID → progress of a lesson in progress
     const progressOf = lesson => (lesson.status === 'active' && lesson.chatId ? lessonProgress.get(lesson.chatId) ?? null : null);
     const progressText = p => (p.complete ? 'Finished' : p.total ? `${p.percent}% · ${p.done} of ${p.total} topics done` : p.phase === 'probe' ? 'Warm-up' : 'Planning');
-    const focus = id => { focusedCourse = id; openUnit = null; pickedLesson = null; try { globalThis.localStorage.setItem('lh.courses.focused', id); } catch { /* convenience only */ } draw(snapshot); };
+    const focus = id => { focusedCourse = id; openUnit = null; pickedLesson = null; setFocused(id); if (snapshot) draw(snapshot); };
+    const onCommand = command => { if (command.focus && command.focus !== focusedCourse) focus(command.focus); if (command.newCourse) newCourseDialog(); };
+    pageCommands.add(onCommand); signal.addEventListener('abort', () => pageCommands.delete(onCommand), { once: true });
+    if (pendingCommand) { const command = pendingCommand; pendingCommand = null; queueMicrotask(() => { if (!signal.aborted) onCommand(command); }); }
     const courseMenu = (course, anchor, rs) => kit.menu(anchor, [
       { key: 'rename', label: 'Rename…', onSelect: () => renameDialog(course) },
       course.status !== 'intake' ? { key: 'items', label: 'Review items…', onSelect: () => browse(course) } : null,
@@ -503,7 +516,28 @@ export function activate(ctx) {
   const sessionInfo = context => context?.surface === 'session' ? snapshot?.sessions?.[context.sessionId] : undefined;
   registrations.push(ctx.registerView({ id: 'home', name: 'Courses', mount: mountHome }));
   registrations.push(ctx.registerAction({ id: 'open', name: 'Courses', icon: icons.courses, run: () => ctx.app.openView('home') }));
-  registrations.push(ctx.placeAction({ id: 'open-sidebar', actionId: 'open', location: 'sidebar' }));
+  // The sidebar's main list: one row per course. Older hosts get the single Courses button.
+  if (typeof ctx.registerSidebarList === 'function') {
+    const homePath = `/plugins/${ctx.manifest.id}/home`;
+    const listed = () => [...(snapshot?.courses ?? [])].filter(c => !c.archived).sort((a, b) => b.updatedAt - a.updatedAt);
+    const detail = c => {
+      const due = c.review.due ? ` · ${c.review.due} to review` : '';
+      if (c.status === 'intake') return 'Setting up';
+      if (!c.progress.unitsTotal) return `${c.review.total} item${c.review.total === 1 ? '' : 's'}${due}`;
+      return `${c.progress.unitsDone} of ${c.progress.unitsTotal} units · ${c.progress.lessonsDone} lesson${c.progress.lessonsDone === 1 ? '' : 's'} done${due}`;
+    };
+    registrations.push(ctx.registerSidebarList({
+      id: 'courses', title: 'Courses', primary: true, empty: 'No courses yet. Start one with New.',
+      action: { label: 'New', run: () => { sendCommand({ newCourse: true }); ctx.app.openView('home'); } },
+      items: () => {
+        const courses = listed(), path = ctx.app.pathname();
+        const sessionId = path.startsWith('/chat/') ? decodeURIComponent(path.slice('/chat/'.length)) : null;
+        const current = path === homePath ? (courses.find(c => c.id === focusedId) ?? courses[0])?.id : sessionId ? snapshot?.sessions?.[sessionId]?.courseId : null;
+        return courses.map(c => ({ id: c.id, label: c.title, detail: detail(c), ...(c.review.due ? { badge: String(c.review.due) } : {}), active: c.id === current }));
+      },
+      onSelect: id => { setFocused(id); sendCommand({ focus: id }); ctx.app.openView('home'); },
+    }));
+  } else registrations.push(ctx.placeAction({ id: 'open-sidebar', actionId: 'open', location: 'sidebar' }));
   // In a session this plugin started: a way back to the course, and on to the next lesson once this one is complete.
   registrations.push(ctx.registerAction({
     id: 'course', name: 'Course', icon: icons.courses,

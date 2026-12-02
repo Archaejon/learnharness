@@ -244,6 +244,34 @@ export interface PluginAction {
 export type PluginActionPlacement =
 	| { id: string; actionId: string; location: "sidebar" | "graph" }
 	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[] };
+/** One row of a plugin's sidebar list. */
+export interface PluginSidebarItem {
+	/** Stable within the list; passed back to onSelect. */
+	id: string;
+	label: string;
+	/** A quiet second line, e.g. "Unit 2 of 11 · 4 due". */
+	detail?: string;
+	/** A short count or mark shown at the right edge. */
+	badge?: string;
+	/** Highlight this row as the place the learner is in now. */
+	active?: boolean;
+}
+/** A titled list of destinations a plugin owns in the sidebar, above Sessions. */
+export interface PluginSidebarList {
+	id: string;
+	title: string;
+	/** Read on every sidebar render and after refreshActions(); keep it cheap
+	 * and synchronous. A throw shows the list empty. */
+	items(): readonly PluginSidebarItem[];
+	onSelect(id: string): void;
+	/** Shown when items() is empty. */
+	empty?: string;
+	/** An optional button beside the title, e.g. "New course". */
+	action?: { label: string; run(): void };
+	/** The list is the app's main navigation: the host folds its own Sessions
+	 * list beneath it (the learner can unfold it; the choice is remembered). */
+	primary?: boolean;
+}
 export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-ui.ts").PluginSettingsSchema;
 export interface PluginCodeBlockProps {
 	language: string;
@@ -302,8 +330,13 @@ export interface PluginFrontendContext {
 	/** Place an already registered action in explicit host chrome. Invalid targets
 	 * or duplicate placement IDs throw. Returns unregister for this placement only. */
 	placeAction(placement: PluginActionPlacement): () => void;
-	/** Explicitly notify the host when dynamic action enabled state changes. */
+	/** Explicitly notify the host when dynamic action enabled state changes, or
+	 * when a sidebar list's items changed. */
 	refreshActions(): void;
+	/** Register a titled list in the sidebar, above Sessions. Invalid or duplicate
+	 * IDs throw. Returns unregister. Rows are host-rendered text; the plugin owns
+	 * what selecting one does. */
+	registerSidebarList(list: PluginSidebarList): () => void;
 	/** Register learner-input preparation under this plugin's identity. Invalid or
 	 * duplicate definitions throw; returned unregister aborts its captured scope.
 	 * Acceptance, retry and draft-retention rules remain host-owned. */

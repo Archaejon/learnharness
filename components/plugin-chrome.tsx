@@ -89,6 +89,47 @@ export function PluginSidebarActions({ children }: { children: ReactNode }) {
 	</div>;
 }
 
+/** Sidebar lists registered by active plugins, in plugin order. */
+export function usePluginSidebarLists() {
+	const { snapshot } = usePlugins();
+	return snapshot.plugins.filter(plugin => plugin.phase === "active").flatMap(plugin => (plugin.sidebarLists ?? []).map(list => ({ pluginId: plugin.info.id, list })));
+}
+
+const text = (value: unknown, max: number) => (typeof value === "string" ? value.slice(0, max) : "");
+
+/** A plugin's titled list of destinations (courses, decks…): host-rendered
+ *  rows, plugin-owned selection. `fill` lets it take the sidebar's free height. */
+export function PluginSidebarList({ pluginId, list, fill }: { pluginId: string; list: import("@/src/core").PluginSidebarList; fill: boolean }) {
+	let items: readonly import("@/src/core").PluginSidebarItem[] = [];
+	try {
+		const read = list.items();
+		if (Array.isArray(read)) items = read.filter(item => item && typeof item.id === "string" && typeof item.label === "string").slice(0, 200);
+	} catch (error) { console.error(`plugin ${pluginId} sidebar list ${list.id} failed:`, error); }
+	const run = (fn: () => void) => { try { fn(); } catch (error) { console.error(`plugin ${pluginId} sidebar list ${list.id} failed:`, error); } };
+	return <section data-testid="plugin-sidebar-list" data-plugin={pluginId} data-list={list.id} aria-label={list.title}
+		className={`flex min-h-0 flex-col ${fill ? "flex-1" : "max-h-[45%] shrink-0"}`}>
+		<div className="mx-3 mb-1 flex items-center gap-2">
+			<span className="min-w-0 flex-1 truncate text-xs uppercase tracking-widest text-muted-foreground/70">{list.title}</span>
+			{list.action && <button type="button" data-testid="plugin-sidebar-list-action" onClick={() => run(list.action!.run)}
+				className="shrink-0 rounded-sm px-1.5 py-0.5 text-[11px] uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+				{text(list.action.label, 40)}
+			</button>}
+		</div>
+		<div className="lh-plugin-scroll min-h-0 flex-1 overflow-y-auto pb-2">
+			{items.length === 0 && list.empty && <p className="px-4 py-2 text-xs text-muted-foreground">{text(list.empty, 200)}</p>}
+			{items.map(item => <button key={item.id} type="button" data-testid="plugin-sidebar-item" data-item={item.id}
+				aria-current={item.active ? "page" : undefined} title={item.label} onClick={() => run(() => list.onSelect(item.id))}
+				className={`flex w-full cursor-pointer items-center gap-2 px-4 py-2 text-left transition-colors hover:bg-accent ${item.active ? "bg-accent text-foreground" : "text-foreground/90"}`}>
+				<span className="min-w-0 flex-1">
+					<span className="block truncate font-prose font-normal text-(length:--lh-prose-size)">{text(item.label, 200)}</span>
+					{item.detail && <span className="block truncate text-xs text-muted-foreground">{text(item.detail, 200)}</span>}
+				</span>
+				{item.badge && <span className="shrink-0 rounded-full border border-border px-1.5 text-[11px] tabular-nums text-muted-foreground">{text(item.badge, 12)}</span>}
+			</button>)}
+		</div>
+	</section>;
+}
+
 export function PluginGraphActions() {
 	const { snapshot } = usePlugins();
 	const { open } = useSidebar();

@@ -446,6 +446,28 @@ describe("plugin host APIs", () => {
 	});
 });
 
+describe("plugin sidebar lists", () => {
+	it("registers a list in the snapshot, validates it and unregisters", async () => {
+		let ctx!: PluginFrontendContext;
+		const f = fixture({ activate(context) { ctx = context; } });
+		f.manager.reconcile([info()]); await tick();
+		const picked: string[] = [];
+		const off = ctx.registerSidebarList({ id: "courses", title: "Courses", primary: true, items: () => [{ id: "a", label: "Arabic", badge: "3", active: true }], onSelect: id => { picked.push(id); } });
+		const lists = () => f.manager.getSnapshot().plugins[0]!.sidebarLists ?? [];
+		assert.deepEqual(lists().map(list => [list.id, list.title, list.primary]), [["courses", "Courses", true]]);
+		assert.deepEqual(lists()[0]!.items(), [{ id: "a", label: "Arabic", badge: "3", active: true }]);
+		lists()[0]!.onSelect("a");
+		assert.deepEqual(picked, ["a"]);
+		assert.throws(() => ctx.registerSidebarList({ id: "courses", title: "Again", items: () => [], onSelect() {} }), /Duplicate/);
+		for (const bad of [{ id: "a b", title: "x", items: () => [], onSelect() {} }, { id: "x", title: " ", items: () => [], onSelect() {} }, { id: "y", title: "Y", onSelect() {} }, { id: "z", title: "Z", items: () => [], onSelect() {}, action: { label: "", run() {} } }]) {
+			assert.throws(() => ctx.registerSidebarList(bad as never));
+		}
+		off();
+		assert.equal(lists().length, 0);
+		f.manager.dispose();
+	});
+});
+
 describe("plugin-started native sessions", () => {
 	function storage() {
 		const values = new Map<string, string>();

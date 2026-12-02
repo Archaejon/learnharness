@@ -27,6 +27,8 @@
 - [PluginPageActionContext](#pluginpageactioncontext)
 - [PluginSessionStart](#pluginsessionstart)
 - [PluginSettingsRegistration](#pluginsettingsregistration)
+- [PluginSidebarItem](#pluginsidebaritem)
+- [PluginSidebarList](#pluginsidebarlist)
 - [PluginToolContext](#plugintoolcontext)
 - [PluginToolRenderer](#plugintoolrenderer)
 - [PluginToolRenderProps](#plugintoolrenderprops)
@@ -683,6 +685,7 @@ export interface PluginFrontendContext {
     registerAction(action: PluginAction): () => void;
     placeAction(placement: PluginActionPlacement): () => void;
     refreshActions(): void;
+    registerSidebarList(list: PluginSidebarList): () => void;
     registerSubmissionInterceptor(definition: PluginSubmissionInterceptor): () => void;
     refreshSubmissions(): void;
     registerSettings(mount: PluginView["mount"]): () => void;
@@ -718,7 +721,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [LessonProgress](lesson-progress.md#lessonprogress), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSessionStart](plugins.md#pluginsessionstart), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [LessonProgress](lesson-progress.md#lessonprogress), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSessionStart](plugins.md#pluginsessionstart), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidebarList](plugins.md#pluginsidebarlist), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -729,6 +732,7 @@ export interface PluginFrontendContext {
 - [registerAction](#pluginfrontendcontext-registeraction)
 - [placeAction](#pluginfrontendcontext-placeaction)
 - [refreshActions](#pluginfrontendcontext-refreshactions)
+- [registerSidebarList](#pluginfrontendcontext-registersidebarlist)
 - [registerSubmissionInterceptor](#pluginfrontendcontext-registersubmissioninterceptor)
 - [refreshSubmissions](#pluginfrontendcontext-refreshsubmissions)
 - [registerSettings](#pluginfrontendcontext-registersettings) — 3 signatures/variants
@@ -830,13 +834,30 @@ placeAction(placement: PluginActionPlacement): () => void;
 
 ### PluginFrontendContext refreshActions
 
-Explicitly notify the host when dynamic action enabled state changes.
+Explicitly notify the host when dynamic action enabled state changes, or
+when a sidebar list's items changed.
 
 ```ts
 refreshActions(): void;
 ```
 
 **Returns:** `void`.
+
+### PluginFrontendContext registerSidebarList
+
+Register a titled list in the sidebar, above Sessions. Invalid or duplicate
+IDs throw. Returns unregister. Rows are host-rendered text; the plugin owns
+what selecting one does.
+
+```ts
+registerSidebarList(list: PluginSidebarList): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `list` | `PluginSidebarList` |
+
+**Returns:** `() => void`.
 
 ### PluginFrontendContext registerSubmissionInterceptor
 
@@ -1927,6 +1948,180 @@ export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-
 ```
 
 **Related types:** [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginView](plugins.md#pluginview).
+
+## PluginSidebarItem
+
+Public SDK type, exported as `PluginSidebarItem`. Import with `import type`; the SDK has no runtime exports.
+
+One row of a plugin's sidebar list.
+
+```ts
+export interface PluginSidebarItem {
+    id: string;
+    label: string;
+    detail?: string;
+    badge?: string;
+    active?: boolean;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginsidebaritem-id)
+- [label](#pluginsidebaritem-label)
+- [detail](#pluginsidebaritem-detail)
+- [badge](#pluginsidebaritem-badge)
+- [active](#pluginsidebaritem-active)
+
+### PluginSidebarItem id
+
+Stable within the list; passed back to onSelect.
+
+```ts
+id: string;
+```
+
+### PluginSidebarItem label
+
+```ts
+label: string;
+```
+
+### PluginSidebarItem detail
+
+A quiet second line, e.g. "Unit 2 of 11 · 4 due".
+
+```ts
+detail?: string;
+```
+
+### PluginSidebarItem badge
+
+A short count or mark shown at the right edge.
+
+```ts
+badge?: string;
+```
+
+### PluginSidebarItem active
+
+Highlight this row as the place the learner is in now.
+
+```ts
+active?: boolean;
+```
+
+## PluginSidebarList
+
+Public SDK type, exported as `PluginSidebarList`. Import with `import type`; the SDK has no runtime exports.
+
+A titled list of destinations a plugin owns in the sidebar, above Sessions.
+
+```ts
+export interface PluginSidebarList {
+    id: string;
+    title: string;
+    items(): readonly PluginSidebarItem[];
+    onSelect(id: string): void;
+    empty?: string;
+    action?: {
+        label: string;
+        run(): void;
+    };
+    primary?: boolean;
+}
+```
+
+**Related types:** [PluginSidebarItem](plugins.md#pluginsidebaritem).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginsidebarlist-id)
+- [title](#pluginsidebarlist-title)
+- [items](#pluginsidebarlist-items)
+- [onSelect](#pluginsidebarlist-onselect)
+- [empty](#pluginsidebarlist-empty)
+- [action](#pluginsidebarlist-action)
+- [action.label](#pluginsidebarlist-actionlabel)
+- [action.run](#pluginsidebarlist-actionrun)
+- [primary](#pluginsidebarlist-primary)
+
+### PluginSidebarList id
+
+```ts
+id: string;
+```
+
+### PluginSidebarList title
+
+```ts
+title: string;
+```
+
+### PluginSidebarList items
+
+Read on every sidebar render and after refreshActions(); keep it cheap
+and synchronous. A throw shows the list empty.
+
+```ts
+items(): readonly PluginSidebarItem[];
+```
+
+**Returns:** `readonly PluginSidebarItem[]`.
+
+### PluginSidebarList onSelect
+
+```ts
+onSelect(id: string): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `id` | `string` |
+
+**Returns:** `void`.
+
+### PluginSidebarList empty
+
+Shown when items() is empty.
+
+```ts
+empty?: string;
+```
+
+### PluginSidebarList action
+
+An optional button beside the title, e.g. "New course".
+
+```ts
+action?: {
+    label: string;
+    run(): void;
+};
+```
+
+### PluginSidebarList action.label
+
+```ts
+label: string;
+```
+
+### PluginSidebarList action.run
+
+```ts
+run(): void;
+```
+
+**Returns:** `void`.
+
+### PluginSidebarList primary
+
+The list is the app's main navigation: the host folds its own Sessions
+list beneath it (the learner can unfold it; the choice is remembered).
+
+```ts
+primary?: boolean;
+```
 
 ## PluginToolContext
 

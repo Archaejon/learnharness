@@ -269,6 +269,14 @@ queue or a way to send input to an existing session; model readiness is reported
 opened session, not checked here. `listed: false` keeps the session out of the
 sidebar's session list when the plugin's own view is where the learner opens it from.
 
+`ctx.registerSidebarList({id, title, items(), onSelect(id), empty?, action?, primary?})` adds a
+titled list of destinations to the sidebar, above Sessions. The host renders the rows
+(`{id, label, detail?, badge?, active?}`) as plain text and calls `items()` on every sidebar
+render and after `refreshActions()`, so keep it synchronous and cheap; the plugin decides what
+selecting a row does. `primary: true` declares the list the app's main navigation: the host
+folds its own Sessions list beneath it as "Other sessions" (the learner can unfold it, and
+that choice is remembered).
+
 `await ctx.app.sessionProgress(id)` reads how far a teaching session is through its own plan
 map: `{phase, topics, total, done, percent, current, complete}`, derived from the saved
 transcript when called (`null` if the session is gone). A topic is done once a tagged check

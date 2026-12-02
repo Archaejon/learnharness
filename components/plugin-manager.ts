@@ -25,6 +25,7 @@ export interface FrontendPlugin {
 	actions: PluginAction[];
 	shortcuts?: readonly { actionId: string; shortcut: PluginActionShortcut }[];
 	placements: PluginActionPlacement[];
+	sidebarLists?: import("@/src/core").PluginSidebarList[];
 	actionBusy: string[];
 	settings?: PluginSettingsRegistration;
 	busy: boolean;
@@ -54,6 +55,7 @@ interface Lifecycle {
 	actions: Map<string, PluginAction>;
 	shortcuts: Map<string, PluginActionShortcut>;
 	placements: Map<string, PluginActionPlacement>;
+	sidebarLists: Map<string, import("@/src/core").PluginSidebarList>;
 	actionBusy: Set<string>;
 	codeBlocks: Map<string, CodeBlockRegistration>;
 	toolRenderers: Map<string, ToolRendererRegistration>;
@@ -152,6 +154,7 @@ export class PluginFrontendManager {
 				info, phase: life?.phase ?? (info.enabled ? (info.status === "error" ? "error" : "active") : "disabled"),
 				error: life?.error ?? this.cleanupErrors.get(info.id) ?? info.error, views: [...(life?.views.values() ?? [])],
 				actions: [...(life?.actions.values() ?? [])], shortcuts: [...(life?.shortcuts ?? [])].map(([actionId, shortcut]) => ({ actionId, shortcut })), placements: [...(life?.placements.values() ?? [])],
+				sidebarLists: [...(life?.sidebarLists.values() ?? [])],
 				actionBusy: [...(life?.actionBusy ?? [])], settings: life?.settings, busy: this.pending.has(info.id),
 			};
 		}) };
@@ -202,7 +205,7 @@ export class PluginFrontendManager {
 		if (this.lives.get(life.id) === life) this.lives.delete(life.id);
 		if (life.teardown) return life.teardown;
 		life.controller.abort();
-		life.views.clear(); life.actions.clear(); life.placements.clear(); life.actionBusy.clear(); life.settings = undefined;
+		life.views.clear(); life.actions.clear(); life.placements.clear(); life.sidebarLists.clear(); life.actionBusy.clear(); life.settings = undefined;
 		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.submissionInterceptors.clear();
 		life.notifications.clear(); life.events.clear(); life.resyncs.clear();
 		const cleanups = [...life.cleanups].reverse();
@@ -253,7 +256,7 @@ export class PluginFrontendManager {
 			const life: Lifecycle = {
 				id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
 				activation: Promise.resolve(), tasks: new Set(),
-				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
+				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), sidebarLists: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
 				notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
 			};
 			this.cleanupErrors.delete(info.id);
@@ -381,6 +384,17 @@ export class PluginFrontendManager {
 				return () => { if (life.placements.get(owned.id) === owned) { life.placements.delete(owned.id); this.publish(); } };
 			},
 			refreshActions: () => { if (this.current(life)) this.publish(); },
+			registerSidebarList: list => {
+				if (!this.current(life)) return () => {};
+				if (!list || typeof list.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(list.id)) throw new Error("Plugin sidebar list id must be a route-safe string");
+				if (typeof list.title !== "string" || !list.title.trim()) throw new Error("Plugin sidebar list requires a title");
+				if (typeof list.items !== "function" || typeof list.onSelect !== "function") throw new Error("Plugin sidebar list requires items() and onSelect()");
+				if (list.action !== undefined && (typeof list.action?.label !== "string" || !list.action.label.trim() || typeof list.action.run !== "function")) throw new Error("Plugin sidebar list action requires a label and run()");
+				if (life.sidebarLists.has(list.id)) throw new Error(`Duplicate plugin sidebar list: ${list.id}`);
+				const owned = Object.freeze({ ...list, ...(list.action ? { action: Object.freeze({ ...list.action }) } : {}) });
+				life.sidebarLists.set(owned.id, owned); this.publish();
+				return () => { if (life.sidebarLists.get(owned.id) === owned) { life.sidebarLists.delete(owned.id); this.publish(); } };
+			},
 			refreshSubmissions: () => { if (this.current(life)) this.publish(); },
 			registerSubmissionInterceptor: (definition: PluginSubmissionInterceptor) => {
 				if (!this.current(life)) return () => {};

@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -28,7 +28,7 @@ import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
-import { PluginSidebarActions } from "@/components/plugin-chrome";
+import { PluginSidebarActions, PluginSidebarList, usePluginSidebarLists } from "@/components/plugin-chrome";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
@@ -421,6 +421,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
  *  snapshot, persisted in localStorage, defaulting to All. */
 export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
+const SESSIONS_UNFOLDED_KEY = "lh:sessions-unfolded";
 
 function SessionsSidebar() {
 	const { appearance: { compactSessionList } } = useAppearance();
@@ -429,6 +430,19 @@ function SessionsSidebar() {
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
+	// A plugin's PRIMARY sidebar list (courses) is the app's main navigation:
+	// Sessions folds beneath it. Folded by default; the learner's choice is kept.
+	const pluginLists = usePluginSidebarLists();
+	const sessionsSecondary = pluginLists.some(({ list }) => list.primary === true);
+	const [sessionsUnfolded, setSessionsUnfolded] = useState(false);
+	useEffect(() => {
+		try { setSessionsUnfolded(window.localStorage.getItem(SESSIONS_UNFOLDED_KEY) === "1"); } catch { /* storage denied */ }
+	}, []);
+	const toggleSessions = () => setSessionsUnfolded((open) => {
+		try { window.localStorage.setItem(SESSIONS_UNFOLDED_KEY, open ? "0" : "1"); } catch { /* storage denied */ }
+		return !open;
+	});
+	const sessionsFolded = sessionsSecondary && !sessionsUnfolded;
 	useEffect(() => {
 		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
 		if (stored === "teach" || stored === "all" || stored === "practice") setKindFilter(stored);
@@ -903,10 +917,23 @@ function SessionsSidebar() {
 					</button>
 				</PluginSidebarActions>
 
-				<div className="mx-3 mb-2 flex items-center gap-2">
-					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>
+				{pluginLists.map(({ pluginId, list }) => (
+					<PluginSidebarList key={`${pluginId}:${list.id}`} pluginId={pluginId} list={list} fill={sessionsFolded} />
+				))}
+
+				<div className={cn("mx-3 mb-2 flex items-center gap-2", sessionsSecondary && "mt-1 border-t border-border/60 pt-2")}>
+					{sessionsSecondary ? (
+						<button type="button" data-testid="sessions-fold" aria-expanded={!sessionsFolded} onClick={toggleSessions}
+							title={sessionsFolded ? "Show sessions that are not part of a course" : "Hide sessions"}
+							className="flex shrink-0 cursor-pointer items-center gap-1 text-xs uppercase tracking-widest text-muted-foreground/70 transition-colors hover:text-foreground">
+							{sessionsFolded ? <ChevronRightIcon aria-hidden className="size-3" /> : <ChevronDownIcon aria-hidden className="size-3" />}
+							Other sessions
+						</button>
+					) : (
+						<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>
+					)}
 					<Hint label="Search sessions" action="sessions-search" side="bottom">
-					<span className="relative flex-1">
+					<span className={cn("relative flex-1", sessionsFolded && "hidden")}>
 						<Input
 							ref={searchRef}
 							data-testid="session-search"
@@ -971,6 +998,7 @@ function SessionsSidebar() {
 								aria-label="Add folder"
 								data-testid="sidebar-add-folder"
 								onClick={() => setCreatingFolder({ parentId: null })}
+								hidden={sessionsFolded}
 								className="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 							>
 								<FolderPlusIcon className="size-3.5" />
@@ -986,7 +1014,7 @@ function SessionsSidebar() {
 				    Practice / All — the real modes first, "All" as the escape
 				    hatch on the right, mirroring the create-buttons above.
 				    Persisted client-side. */}
-				<div data-testid="session-kind-filter-band" className="pb-2">
+				<div data-testid="session-kind-filter-band" className={cn("pb-2", sessionsFolded && "hidden")}>
 				<div className="mx-3 flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
 					{(["teach", "practice", "all"] as const).map((f) => (
 						<button
@@ -1016,7 +1044,7 @@ function SessionsSidebar() {
 
 				{/* The bar overlays the rows (owner polish round): rules and
 				    highlights run to the edge; it shows while scrolling/hovering. */}
-				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
+				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-col" areaClassName={sessionsFolded ? "hidden" : undefined} {...folderDrop.containerProps}>
 					{(creatingFolder?.parentId === null || (rows !== null && rows.length > 0)) && (
 						<div data-testid="session-rows">
 							{creatingFolder?.parentId === null && (
