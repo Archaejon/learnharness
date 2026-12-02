@@ -320,6 +320,12 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 		}
 		settings.adaptiveQuestions = raw.adaptiveQuestions;
 	}
+	if (raw.pagedLessons !== undefined) {
+		if (typeof raw.pagedLessons !== "boolean") {
+			return { ok: false, error: "pagedLessons must be a boolean" };
+		}
+		settings.pagedLessons = raw.pagedLessons;
+	}
 	if (raw.mdRendering !== undefined) {
 		const md = asRecord(raw.mdRendering);
 		if (!md) return { ok: false, error: "mdRendering must be an object" };

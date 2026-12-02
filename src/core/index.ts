@@ -102,6 +102,9 @@ export * from "./session-markdown.ts";
 // side-chat.ts (shared side conversations): ask-input validation,
 // thread lookup and the side model's lesson document. Pure, browser-safe.
 export * from "./side-chat.ts";
+// lesson-pages.ts (paged lessons): the transcript projected one step per
+// page plus its outline sections. Pure, browser-safe, view-only.
+export * from "./lesson-pages.ts";
 export * from "./plugins.ts";
 export * from "./plugin-questions.ts";
 export * from "./plugin-problems.ts";

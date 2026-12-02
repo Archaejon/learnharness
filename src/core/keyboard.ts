@@ -39,7 +39,9 @@ export type KeyAction =
 	| "toggle-user-thinking"
 	| "toggle-why"
 	| "toggle-agent-thinking"
-	| "toggle-question-thread";
+	| "toggle-question-thread"
+	| "lesson-prev-page"
+	| "lesson-next-page";
 
 /** Where the cheat sheet groups an action (display only — dispatch is
  *  global; a seam that isn't mounted simply no-ops). */
@@ -76,6 +78,11 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "mod+y" },
 	{ id: "toggle-agent-thinking", label: "Toggle all agent thinking", scope: "chat", binding: "" },
 	{ id: "toggle-question-thread", label: "Question · ask for a nudge (side thread)", scope: "chat", binding: "mod+j" },
+	// Paged lessons (Appearance → Paged lessons): the session view listens
+	// only while it shows a teaching session one step per page, and never
+	// from a typing surface (Alt+arrows move the caret by word there).
+	{ id: "lesson-prev-page", label: "Paged lesson · previous step", scope: "chat", binding: "alt+arrowleft" },
+	{ id: "lesson-next-page", label: "Paged lesson · next step", scope: "chat", binding: "alt+arrowright" },
 	// Mod+F is surface-scoped: graph node search and session text Find share
 	// one action/binding. Only the currently mounted surface listens.
 	{ id: "find", label: "Find", scope: "global", binding: "mod+f" },

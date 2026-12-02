@@ -442,6 +442,10 @@ export interface AppearanceSettings {
 	/** Native questions adapt the bottom region's width/layout while
 	 *  expanded (wide content; question/answers side by side). Default true. */
 	adaptiveQuestions?: boolean;
+	/** Teaching sessions render one step per page, with an outline, instead
+	 *  of one continuous transcript (core/lesson-pages.ts). A view choice
+	 *  only: nothing about the record changes. Default false. */
+	pagedLessons?: boolean;
 	mdRendering?: MdRenderingSettings;
 	/** Which DISCLOSURES kinds start expanded; an absent kind takes its
 	 *  factory value. */
@@ -572,6 +576,7 @@ export interface FactorySettings {
 		/** null = Full (no transcript cap). */
 		transcriptMaxWidth: number | null;
 		adaptiveQuestions: boolean;
+		pagedLessons: boolean;
 		mdRendering: {
 			headingWeight: number;
 			boldColor: string | null;
@@ -599,6 +604,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		compactSessionList: false,
 		transcriptMaxWidth: null, // Full
 		adaptiveQuestions: true,
+		pagedLessons: false, // the continuous transcript
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
 		expandByDefault: Object.fromEntries(
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
@@ -863,6 +869,8 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	if (isTranscriptMaxWidth(raw.transcriptMaxWidth)) out.transcriptMaxWidth = raw.transcriptMaxWidth;
 	const adaptiveQuestions = boolOrDrop(raw.adaptiveQuestions);
 	if (adaptiveQuestions !== undefined) out.adaptiveQuestions = adaptiveQuestions;
+	const pagedLessons = boolOrDrop(raw.pagedLessons);
+	if (pagedLessons !== undefined) out.pagedLessons = pagedLessons;
 	if (raw.mdRendering !== undefined) out.mdRendering = sanitizeMdRendering(raw.mdRendering);
 	if (raw.expandByDefault !== null && typeof raw.expandByDefault === "object" && !Array.isArray(raw.expandByDefault)) {
 		const stored = raw.expandByDefault as Record<string, unknown>;

@@ -31,7 +31,13 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
  * frame-chained rAF proved cancellable mid-flight in dev (the owner's
  * every-link-lands-at-bottom report, 2026-10-13) — a synchronous tick that
  * retries until both elements exist has no cancellation window. */
-export function SessionMessageNavigation() {
+export function SessionMessageNavigation({ reveal }: {
+	/** Paged lessons: only the active page is mounted, so an anchor on another
+	 * page does not exist yet. Asked to show the page holding this message;
+	 * the retries below then find the anchor. Absent = the whole transcript
+	 * is mounted (the continuous view). */
+	reveal?: (messageId: string) => boolean;
+} = {}) {
 	const context = useStickToBottomContext();
 	// ABSORB IDENTITY CHURN (the 2026-10-13 heisenbug): use-stick-to-bottom
 	// re-creates stopScroll (and thus this context) while its initial scroll
@@ -42,6 +48,8 @@ export function SessionMessageNavigation() {
 	// logging shifting the timing).
 	const contextRef = useRef(context);
 	contextRef.current = context;
+	const revealRef = useRef(reveal);
+	revealRef.current = reveal;
 	const lastJump = useRef<{ hash: string; target: HTMLElement } | null>(null);
 	const flash = useRef<{ target: HTMLElement; timer: number } | null>(null);
 	const clearFlash = useCallback(() => {
@@ -59,7 +67,12 @@ export function SessionMessageNavigation() {
 		const messageId = messageIdFromHash(hash);
 		const main = scrollRef.current;
 		const target = messageId ? document.getElementById(messageAnchorId(messageId)) : null;
-		if (!main || !target || !main.contains(target)) return false;
+		if (!main || !target || !main.contains(target)) {
+			// Only until this hash has landed once: afterwards the learner is
+			// free to page away without being pulled back.
+			if (messageId && main && lastJump.current?.hash !== hash) revealRef.current?.(messageId);
+			return false;
+		}
 		if (lastJump.current?.hash === hash && lastJump.current.target === target) return true;
 		stopScroll();
 		scrollSessionTarget(target, main, { scrollRef, stopScroll });
@@ -92,16 +105,26 @@ export function SessionMessageNavigation() {
 	}, [jump]);
 
 	useEffect(() => {
+		// A paged lesson may have to mount the target's page first: retry
+		// briefly after a miss (a no-op in the continuous view, where a miss
+		// means the anchor does not exist).
+		let retry: number | undefined;
 		const onHash = () => {
 			lastJump.current = null;
 			clearFlash();
-			jump();
+			window.clearInterval(retry);
+			if (jump() || !revealRef.current) return;
+			let ticks = 0;
+			retry = window.setInterval(() => {
+				if (jump() || ++ticks > 30) window.clearInterval(retry);
+			}, 64);
 		};
 		window.addEventListener("hashchange", onHash);
 		window.addEventListener("popstate", onHash);
 		// Cleanup removes LISTENERS ONLY: never clearFlash/lastJump here — a
 	// dep-churned re-run must not strip a live flash (see the note above).
 		return () => {
+			window.clearInterval(retry);
 			window.removeEventListener("hashchange", onHash);
 			window.removeEventListener("popstate", onHash);
 		};

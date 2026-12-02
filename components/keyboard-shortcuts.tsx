@@ -139,6 +139,15 @@ export function KeyboardShortcuts() {
 				case "toggle-why":
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;
+				case "lesson-prev-page":
+				case "lesson-next-page":
+					// The paged session view answers (and cancels the event) only
+					// while it is showing pages; the chord is claimed only then, so
+					// Alt+arrows keep their native meaning everywhere else — and
+					// always inside a typing surface (word-wise caret movement).
+					if (isTypingSurface(e)) break;
+					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
+					break;
 				case "toggle-question-thread":
 					// The chat view owns it (only while a question waits); claim the
 					// chord so a browser tab's own ⌘J (Downloads) never fires too.

@@ -20,6 +20,7 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Toggle all your thinking in the session | Mod+T |
 | Toggle all Why explanations in the session | Mod+Y |
 | Toggle all agent thinking in the session | Unbound |
+| Paged lesson: previous / next step | Alt+← / Alt+→ |
 | Find in session / search graph or chains view | Mod+F |
 | Shortcut cheat sheet | ? |
 
@@ -87,6 +88,22 @@ fallback Esc cancellation.
   waiting check; otherwise Enter makes a newline and Mod+Enter leaves the field.
 - The single-line **Other…** answer submits on Enter, including Shift+Enter.
 - Search/menu fields own their Enter; Find navigation never submits an answer.
+
+## Paged lessons
+
+With **Appearance → Paged lessons** on (or **Pages** chosen in a teaching session's
+top bar), the session shows one step per page.
+
+- **Alt+←** / **Alt+→** go to the previous / next step. They act only while a
+  teaching session is showing pages, and never from a typing surface, where
+  Alt+arrows keep their text-editing meaning. Elsewhere the chord is left to the
+  browser. Both are rebindable in **Settings → Keyboard**.
+- Moving to an earlier step pins it; reaching the last step, **Go to current
+  step**, or sending a message/answer returns to following the lesson.
+- The outline and the pager buttons are ordinary buttons. **Esc** closes the
+  floating outline on narrow sessions.
+- **Find (Mod+F)** searches the current page only, because only that page is
+  mounted; switch to **Continuous** to search the whole session.
 
 ## Question dock
 

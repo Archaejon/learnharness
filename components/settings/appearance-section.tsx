@@ -518,6 +518,17 @@ export function AppearanceSection({
 					onChange={(on) => onSectionChange({ ...appearance, adaptiveQuestions: on })}
 				/>
 			</SettingsRow>
+			<SettingsRow
+				label="Paged lessons"
+				hint="Show teaching sessions one step per page, with an outline, instead of one continuous transcript."
+				testid="row-paged-lessons"
+			>
+				<Toggle
+					checked={resolved.pagedLessons}
+					label="Paged lessons"
+					onChange={(on) => onSectionChange({ ...appearance, pagedLessons: on })}
+				/>
+			</SettingsRow>
 		</>
 	);
 }

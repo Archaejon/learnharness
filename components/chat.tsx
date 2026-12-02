@@ -82,7 +82,8 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { SessionMessageNavigation } from "@/components/session-navigation";
+import { SessionMessageNavigation, scrollSessionTarget } from "@/components/session-navigation";
+import { SOURCE_ATTRIBUTE } from "@/components/selection-text";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
@@ -127,6 +128,8 @@ import {
 	questionNeedsReveal,
 } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
+import { lessonPages, pageIndexOfMessage, type LessonPageSlice } from "@/src/core";
+import { LessonOutlinePanel, LessonPagerBar, LessonViewToggle, useLessonNavigation, useNarrowContainer, usePagedLessonsSetting } from "@/components/lesson-pager";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
 
 /**
@@ -355,6 +358,11 @@ export function Chat({
 	};
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
+	// Paged lessons: transcript lookups (a citation's source, a quoted
+	// passage) find only MOUNTED passages, so they first ask for the page
+	// holding the message, then run once it is on screen. Continuous view:
+	// runs at once. Assigned beside the paging state below.
+	const showInLessonRef = useRef<(sourceMessageId: string, then: () => void) => void>((_id, then) => then());
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
@@ -1076,14 +1084,19 @@ export function Chat({
 	const citationActions = useMemo<CitationActions>(() => ({
 		editComment: (citation, source) => setCitationEdit({ citation, link: source.link, start: source.start, host: source.host, input: source.host.closest<HTMLElement>("[data-file-path-input]") ?? undefined }),
 		openSource: (citation) => {
-			const context = scrollContextRef.current;
-			revealCitationSource({
-				transcript: transcriptElementRef.current,
-				scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
-				citation,
-				currentChatId: chatId,
-				navigate: (href) => router.push(href),
-			});
+			const reveal = () => {
+				const context = scrollContextRef.current;
+				revealCitationSource({
+					transcript: transcriptElementRef.current,
+					scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
+					citation,
+					currentChatId: chatId,
+					navigate: (href) => router.push(href),
+				});
+			};
+			// Paged lessons: bring the passage's page up first (this session only).
+			if (citation.chatId === chatId) showInLessonRef.current(citation.messageId, reveal);
+			else reveal();
 		},
 	}), [chatId, router]);
 	useEffect(() => {
@@ -1283,6 +1296,178 @@ export function Chat({
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
+
+	// ── PAGED LESSONS (Appearance → Paged lessons; teaching sessions only) ──
+	// A projection of the SAME view messages, one step per page
+	// (core/lesson-pages.ts). The transcript below renders the active page
+	// by skipping every part outside its slices — each part still renders
+	// exactly as it does continuously, and with the setting off none of
+	// this changes a thing. While FOLLOWING (the default) the active page is
+	// the last one, so streaming and new steps advance on their own;
+	// stepping back pins a page until the learner returns or acts.
+	const [pagedLessonsSetting, setPagedLessons] = usePagedLessonsSetting();
+	const paged = kind !== "practice" && pagedLessonsSetting;
+	const pages = useMemo(
+		() => (paged ? lessonPages(messages, { tree: planTree, live: busy }) : []),
+		[paged, messages, planTree, busy],
+	);
+	const lesson = useLessonNavigation(pages);
+	// Part-level visibility: view-message index → the active page's slice.
+	const pageSlices = useMemo<ReadonlyMap<number, LessonPageSlice> | null>(
+		() => (paged && lesson.activePage ? new Map(lesson.activePage.slices.map((slice) => [slice.messageIndex, slice])) : null),
+		[paged, lesson.activePage],
+	);
+	// The live tail's chrome (placeholder, compaction line, error banner)
+	// belongs to the last page only.
+	const onLivePage = !paged || lesson.onLast;
+	const outlineNarrow = useNarrowContainer(sessionFindScopeRef, undefined, paged);
+	// Where a page change lands: the top of an earlier page; the last page
+	// keeps the transcript's own stick-to-bottom. Flagged by the learner's
+	// own navigation only — a hash or citation jump scrolls to its passage,
+	// and an automatic advance stays wherever the scroller already follows.
+	const pageScrollIntent = useRef(false);
+	const afterPageChange = useRef<(() => void) | null>(null);
+	showInLessonRef.current = (sourceMessageId, then) => {
+		const index = paged ? pageIndexOfMessage(pages, sourceMessageId) : -1;
+		if (index < 0 || index === lesson.activeIndex) { then(); return; }
+		// Runs from the layout effect below, once the page has committed.
+		afterPageChange.current = then;
+		lesson.goTo(index);
+	};
+	const goToPage = useCallback((index: number) => {
+		pageScrollIntent.current = true;
+		lesson.goTo(index);
+	}, [lesson.goTo]);
+	const goToCurrentPage = useCallback(() => goToPage(pages.length - 1), [goToPage, pages.length]);
+	// THE VIEW SWITCH keeps the reading place: the first tutor passage in
+	// view names the message to return to — its page when switching to
+	// pages, its place in the transcript when switching back. Following the
+	// lesson at the bottom, there is no place to keep: both views open live.
+	const viewSwitchAnchors = useRef<string[]>([]);
+	const switchLessonView = (next: boolean) => {
+		const scroller = scrollContextRef.current?.scrollRef.current;
+		viewSwitchAnchors.current = [];
+		if (scroller && ((paged && !lesson.onLast) || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > COLLAPSE_DIST)) {
+			const top = scroller.getBoundingClientRect().top;
+			const inView = Array.from(scroller.querySelectorAll<HTMLElement>(`[${SOURCE_ATTRIBUTE}]`))
+				.find((element) => element.getBoundingClientRect().bottom > top + 8)?.getAttribute(SOURCE_ATTRIBUTE);
+			viewSwitchAnchors.current = [...(inView ? [inView] : []), ...(paged ? lesson.activePage?.messageIds ?? [] : [])];
+		}
+		setPagedLessons(next);
+	};
+	/** Back to the live tail: land now (no frame at the page's top), then
+	 *  hand the scroller back to stick-to-bottom, whose own instant scroll
+	 *  waits for an animation frame. */
+	const landAtBottom = () => {
+		const context = scrollContextRef.current;
+		const scroller = context?.scrollRef.current;
+		if (scroller) scroller.scrollTop = scroller.scrollHeight;
+		void context?.scrollToBottom("instant");
+	};
+	/** Scroll the first mounted passage of these messages to the top. */
+	const scrollToPassage = (messageIds: readonly string[]): boolean => {
+		const context = scrollContextRef.current;
+		const scroller = context?.scrollRef.current;
+		if (!context || !scroller) return false;
+		for (const id of messageIds) {
+			const passage = Array.from(scroller.querySelectorAll<HTMLElement>(`[${SOURCE_ATTRIBUTE}]`)).find((element) => element.getAttribute(SOURCE_ATTRIBUTE) === id);
+			if (!passage) continue;
+			scrollSessionTarget(passage, scroller, { scrollRef: context.scrollRef, stopScroll: context.stopScroll });
+			return true;
+		}
+		return false;
+	};
+	/** The continuous transcript mounts its older rows at an ESTIMATED height
+	 *  (content-visibility, globals.css) and measures them as they near the
+	 *  viewport, so a landing drifts while they settle. Land again on each
+	 *  such change, briefly, and let go the moment the learner scrolls. */
+	const holdPassage = (messageIds: readonly string[]) => {
+		const scroller = scrollContextRef.current?.scrollRef.current;
+		const content = scroller?.firstElementChild;
+		if (!scroller || !content || typeof ResizeObserver === "undefined") return;
+		const release = () => {
+			observer.disconnect();
+			window.clearTimeout(timer);
+			for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) window.removeEventListener(type, release, true);
+		};
+		const observer = new ResizeObserver(() => { if (wasPaged.current || !scrollToPassage(messageIds)) release(); });
+		observer.observe(content);
+		const timer = window.setTimeout(release, 1500);
+		for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) window.addEventListener(type, release, { capture: true, passive: true });
+	};
+	const activePageId = lesson.activePage?.id;
+	const wasPaged = useRef(paged);
+	useIsoLayoutEffect(() => {
+		const context = scrollContextRef.current;
+		if (wasPaged.current !== paged) {
+			// The view just switched (here, or in Settings).
+			wasPaged.current = paged;
+			pageScrollIntent.current = false;
+			const anchors = viewSwitchAnchors.current;
+			viewSwitchAnchors.current = [];
+			if (!paged) {
+				if (!scrollToPassage(anchors)) landAtBottom();
+				else holdPassage(anchors);
+				return;
+			}
+			const index = anchors.map((id) => pageIndexOfMessage(pages, id)).find((found) => found >= 0) ?? -1;
+			if (index < 0 || index >= pages.length - 1) {
+				lesson.followLive();
+				landAtBottom();
+			} else if (index === lesson.activeIndex) scrollToPassage(anchors);
+			else {
+				// Lands when that page commits (this effect, below).
+				afterPageChange.current = () => { scrollToPassage(anchors); };
+				lesson.goTo(index);
+			}
+			return;
+		}
+		const navigated = pageScrollIntent.current;
+		pageScrollIntent.current = false;
+		if (paged && navigated && context) {
+			if (lesson.onLast) landAtBottom();
+			else {
+				context.stopScroll();
+				if (context.scrollRef.current) context.scrollRef.current.scrollTop = 0;
+			}
+		}
+		const after = afterPageChange.current;
+		afterPageChange.current = null;
+		after?.();
+	}, [paged, activePageId]);
+	// The learner acted (a message sent, a question answered or skipped):
+	// back to the live page. Counted from the view, so every send path —
+	// composer, dock, plugin editors, another tab — is covered at once.
+	const learnerActs = useMemo(
+		() => !paged ? 0 : pages.reduce((count, page) => count + page.answered, 0)
+			+ messages.filter((m) => m.role === "user" && !isSubagentSteer(m) && m.parts.some((part) => part.type === "text" || part.type === "image")).length,
+		[paged, pages, messages],
+	);
+	const seenLearnerActs = useRef({ paged, count: learnerActs });
+	useEffect(() => {
+		// (Turning the view on is not an act: its first count is a baseline.)
+		if (seenLearnerActs.current.paged === paged && learnerActs > seenLearnerActs.current.count) lesson.followLive();
+		seenLearnerActs.current = { paged, count: learnerActs };
+	}, [paged, learnerActs, lesson.followLive]);
+	// Alt+←/→ (the keymap's lesson-prev-page / lesson-next-page): claimed
+	// only while pages are showing — the dispatcher leaves the chord native
+	// otherwise, and never sends it from a typing surface.
+	useEffect(() => {
+		if (!paged) return;
+		const step = (delta: number) => (request: Event) => {
+			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
+			request.preventDefault();
+			pageScrollIntent.current = true;
+			lesson.step(delta);
+		};
+		const previous = step(-1), next = step(1);
+		window.addEventListener(kbdEventForChat("lesson-prev-page"), previous);
+		window.addEventListener(kbdEventForChat("lesson-next-page"), next);
+		return () => {
+			window.removeEventListener(kbdEventForChat("lesson-prev-page"), previous);
+			window.removeEventListener(kbdEventForChat("lesson-next-page"), next);
+		};
+	}, [paged, controller, lesson.step]);
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1572,6 +1757,8 @@ export function Chat({
 
 	const onSend = () => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		// Paged lessons: sending (a steer included) returns to the live page.
+		lesson.followLive();
 		if (openingDraftRef.current !== null) { deliverOpeningPrompt(textRef.current.trim(), true); return; }
 		void prepareText();
 	};
@@ -1746,6 +1933,10 @@ export function Chat({
 					{/* Practice (owner, 2026-10-04): the coverage ring hides —
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
+					{/* Paged lessons: the session's own switch for the Appearance
+					    setting — one step per page with an outline, or the continuous
+					    transcript. Teaching sessions only. */}
+					{kind !== "practice" && <LessonViewToggle paged={pagedLessonsSetting} onChange={switchLessonView} />}
 					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
 					{/* Practice sessions: no phase arc — a quiet Practice tag
 					    instead of the phase chip. */}
@@ -1765,10 +1956,15 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} placeholder={paged ? "Find in this page…" : undefined} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
+				{/* Paged lessons: the outline (topics → steps) on the left of the
+				    session area; a rail when folded, floating on narrow sessions. */}
+				{paged && pages.length > 0 && (
+					<LessonOutlinePanel pages={pages} activeIndex={lesson.activeIndex} onNavigate={goToPage} narrow={outlineNarrow} />
+				)}
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
-					<SessionMessageNavigation />
+					<SessionMessageNavigation reveal={paged ? lesson.reveal : undefined} />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
@@ -1780,6 +1976,9 @@ export function Chat({
 							)}
 
 							{messages.map((m, mi) =>
+								// Paged lessons: a view message with no slice on the active
+								// page is not rendered at all.
+								pageSlices && !pageSlices.has(mi) ? null :
 								m.role === "user" && isSubagentSteer(m) ? (
 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
 									// artifact card sits in the transcript column directly, full width
@@ -1796,6 +1995,9 @@ export function Chat({
 								// Wave D grouping merged the whole probe into one giant
 								// assistant group — is gone). Never a user bubble: the wake is
 								// scaffolding; the model-facing instruction lives in the adapter.
+								// Paged lessons: the handoff opens its page, and a divider as a
+								// page's first line divides nothing (the outline names the phase).
+								pageSlices && lesson.activePage?.slices[0]?.messageIndex === mi ? null :
 								<PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
 							) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
 								// Marker cards (custom messages, 2026-10-04): user-side
@@ -1862,6 +2064,9 @@ export function Chat({
 									mi > 0 &&
 									phases[mi] === "teach" &&
 									phases[mi - 1] !== "teach" &&
+									// Paged lessons: only on the page holding the message's first
+									// step, and never as that page's first line.
+									(!pageSlices || (pageSlices.get(mi)?.startPart === 0 && lesson.activePage?.slices[0]?.messageIndex !== mi)) &&
 									teachStepIndex(m.parts) === -1 ? (
 										<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
 									) : null}
@@ -1877,7 +2082,7 @@ export function Chat({
 										    Rendered WITHOUT the Message wrapper — that is the bubble. */
 											<div
 										data-testid="user-message"
-										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
+										data-older-transcript-row={!paged && mi < newestTurnFrom ? "" : undefined}
 										/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
 										    no chat side — the user message is a full-width card-color
 										    BAND, the IDENTICAL geometry as the thinking rows: 5px band
@@ -1897,9 +2102,13 @@ export function Chat({
 												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
 											</div>
 									) : (
-									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
+									<Message from="assistant" className="max-w-full" data-older-transcript-row={!paged && mi < newestTurnFrom ? "" : undefined}>
 									<MessageContent className="w-full">
 											{m.parts.map((part, pi) => {
+												// Paged lessons: parts outside the active page's slice of
+												// this message are not rendered.
+												const slice = pageSlices?.get(mi);
+												if (slice && (pi < slice.startPart || pi >= slice.endPart)) return null;
 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
 												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
 												const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
@@ -1948,6 +2157,11 @@ export function Chat({
 															</Reasoning>
 														);
 													case "step-start":
+														// Paged lessons: the step that opens a slice draws no rule
+														// above itself, and the side entry owed at this boundary
+														// belongs to the PREVIOUS segment — it renders at the end
+														// of that segment's slice (below), not atop this page.
+														if (slice && pi === slice.startPart) return null;
 														return <Fragment key={`step-${pi}`}>
 															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
 															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
@@ -1992,7 +2206,7 @@ export function Chat({
 												}
 											})}
 										</MessageContent>
-										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
+										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(pageSlices?.get(mi)?.endPart ?? m.parts.length))}
 									</Message>
 									)}
 								</Fragment>
@@ -2021,17 +2235,17 @@ export function Chat({
 						    the summarizer holds the model gate. Mutually exclusive with
 						    the THINKING placeholder by construction (the gate sits
 						    BEFORE beginTurn; the settle kick runs after endTurn). */}
-							{compacting && (
+							{compacting && onLivePage && (
 								<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 									<BrailleSpinner label="Compacting context" />
 									<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
 								</span>
 							)}
-							{(status === "submitted" || turnInFlight) && (
+							{(status === "submitted" || turnInFlight) && onLivePage && (
 								<PendingTurnIndicator evaluating={evaluating} />
 							)}
-							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
-							{error && (
+							{openingError && onLivePage && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+							{error && onLivePage && (
 								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
 									<span>Something went wrong: {error.message}</span>
 									{retryable && (
@@ -2039,6 +2253,13 @@ export function Chat({
 											Retry
 										</Button>
 									)}
+								</div>
+							)}
+							{/* Paged lessons: the pager closes the page, above the dock's
+							    reserved tail. mt-auto keeps it at the foot of a short page. */}
+							{paged && pages.length > 0 && (
+								<div className="mt-auto">
+									<LessonPagerBar index={lesson.activeIndex} count={pages.length} onGoTo={goToPage} onCurrent={goToCurrentPage} />
 								</div>
 							)}
 						</div>

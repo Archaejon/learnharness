@@ -56,9 +56,12 @@ export function sessionFindHasForegroundLayer(doc: Document, scope?: HTMLElement
 /** Mounted for the lifetime of ONE Chat (which is keyed by chatId). Closing
  * keeps the query/reading position; changing sessions resets all local state.
  * The bar lives outside scopeRef, so it never finds its own query or count. */
-export function SessionFind({ scopeRef, scrollContextRef }: {
+export function SessionFind({ scopeRef, scrollContextRef, placeholder = "Find in session…" }: {
 	scopeRef: RefObject<HTMLDivElement | null>;
 	scrollContextRef: RefObject<SessionScrollContext | null>;
+	/** Find searches MOUNTED text only. A paged lesson mounts one page at a
+	 * time, so its view says "this page" rather than promising the session. */
+	placeholder?: string;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const [open, setOpen] = useState(false);
@@ -181,7 +184,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			<input
 				ref={inputRef}
 				aria-label="Find in session"
-				placeholder="Find in session…"
+				placeholder={placeholder}
 				value={query}
 				onChange={(event) => setQuery(event.target.value)}
 				spellCheck={false}
