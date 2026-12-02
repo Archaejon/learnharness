@@ -173,6 +173,9 @@ function applyOutline(c, raw, now) {
   return c;
 }
 
+/** A designed outline is usable if it would apply to a fresh course. */
+function validateOutline(result) { applyOutline({ modules: [] }, result, 0); }
+
 // ── lesson plans (worker result) ──────────────────────────────────────────
 function newLesson(raw, label, kind = 'lesson') {
   if (!raw || typeof raw !== 'object') fail(`${label} must be an object.`);
@@ -486,7 +489,7 @@ module.exports = {
   newId, text, course, units, locateUnit, locateLesson, position,
   lessonSettled, quizPassed, unitStatus, nextAction, progress, started,
   lessonReviewSettings, courseItems, dueItems, rateItem, newItem, itemContent, languageTag,
-  emptyQuiz, applyOutline, newLesson, validateUnitPlan, applyUnitPlan,
+  emptyQuiz, applyOutline, validateOutline, newLesson, validateUnitPlan, applyUnitPlan,
   buildLessonBrief, lessonOpening, completedBefore, applyReviewLog, applyLessonComplete,
   normalizeAnswer, validateQuiz, applyQuiz, gradeQuiz, sessionDigest, clip,
 };

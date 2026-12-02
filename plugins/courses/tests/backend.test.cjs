@@ -305,3 +305,32 @@ test('repeating, skipping and deleting never touch native sessions; deleted sess
   assert.deepEqual(host.toolsFor('chat_intake', 'teacher'), []);
   assert.ok(host.sessions.some(s => s.id === 'chat_intake'), 'native sessions are left alone');
 });
+
+test('convert-session designs the outline in the background; a failed design leaves an ordinary course awaiting setup', async t => {
+  const record = { id: 'chat_old', title: 'Arabic', createdAt: '2026-11-01T10:00:00Z', messages: [{ role: 'user', content: 'Teach me Damascene Arabic past tense.' }] };
+  const host = fakeHost(t, { sessions: [{ id: 'chat_old', title: 'Arabic' }], records: { chat_old: record } }); activate(host.ctx);
+  const { courseId, state } = await host.call('convert-session', { sourceChatId: 'chat_old' });
+  const before = state.courses.find(c => c.id === courseId);
+  assert.equal(before.status, 'intake'); assert.equal(before.design.status, 'designing'); assert.equal(before.sourceTitle, 'Arabic');
+  const task = host.pendingTask('design-course-v1');
+  assert.match(task.prompt, /Earlier session: “Arabic”/); assert.match(task.prompt, /past tense/);
+  await assert.rejects(host.call('bind-intake', { courseId, chatId: 'chat_new' }), /being designed/);
+  // A result that would not apply is refused by the worker's validation.
+  await assert.rejects(host.finish(task.id, 'succeeded', outline({ subject: 'nonsense' })), /subject must be one of/);
+  await host.finish(task.id, 'succeeded', outline());
+  const after = (await host.call('get-state')).courses.find(c => c.id === courseId);
+  assert.equal(after.status, 'active'); assert.equal(after.design, null); assert.equal(after.title, 'Damascene Arabic');
+  assert.equal(after.modules.length, 2);
+  assert.ok(host.pendingTask('plan-unit-v1'), 'the first unit is planned next');
+
+  // Failure: visible, retryable, and the assessment route still works.
+  const second = await host.call('convert-session', { sourceChatId: 'chat_old', goal: 'Tell stories about the past.' });
+  const failing = [...host.tasks.values()].find(x => x.definitionId === 'design-course-v1' && x.status === 'queued');
+  assert.match(failing.prompt, /stated goal[\s\S]*Tell stories about the past/);
+  await host.finish(failing.id, 'failed', undefined, { code: 'timeout', message: 'timed out' });
+  let failed = (await host.call('get-state')).courses.find(c => c.id === second.courseId);
+  assert.equal(failed.design.status, 'failed'); assert.match(failed.design.error, /timed out/);
+  failed = (await host.call('design-course', { courseId: second.courseId })).courses.find(c => c.id === second.courseId);
+  assert.equal(failed.design.status, 'designing');
+  await assert.rejects(host.call('convert-session', { sourceChatId: 'nope' }), /no longer exists|session/i);
+});

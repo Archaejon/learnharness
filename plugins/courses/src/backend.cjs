@@ -226,9 +226,69 @@ function activate(ctx) {
       else watch(kind, unit.id, j.requestId, task.id);
     }
   }
+  // ── designing a course straight from an earlier session (no assessment session) ──
+  function settleDesign(courseId, requestId, task) {
+    if (disposed || ctx.signal.aborted) return;
+    let applied = false;
+    try {
+      change(s => {
+        const c = s.courses.find(x => x.id === courseId); if (!c) return; // deleted meanwhile
+        const d = c.design; if (!d || d.status !== 'designing' || d.requestId !== requestId) return;
+        if (task.status !== 'succeeded') {
+          const reason = task.status === 'cancelled' ? 'was cancelled' : task.status === 'interrupted' ? 'was interrupted (the app closed or the plugin was disabled)' : `failed (${task.error?.message || task.error?.code || task.status})`;
+          c.design = { status: 'failed', error: `Designing the course ${reason}.` }; return;
+        }
+        try { domain.applyOutline(c, task.result, Date.now()); delete c.design; applied = true; }
+        catch (error) { c.design = { status: 'failed', error: `The result could not be used: ${error.message}` }; }
+      });
+    } catch (error) { console.error('[courses] could not save a course design:', error); }
+    if (applied) autoPlanNext(courseId);
+  }
+  function watchDesign(courseId, requestId, taskId) {
+    if (observers.has(taskId)) return;
+    let last = '';
+    observers.set(taskId, ctx.workers.subscribe(taskId, task => { const current = `${task.status}:${task.turns}:${task.activity}`; if (current !== last) { last = current; notify(); } }));
+    ctx.workers.wait(taskId, ctx.signal).then(() => {
+      if (disposed || ctx.signal.aborted) return;
+      settleDesign(courseId, requestId, ctx.workers.get(taskId));
+      observers.get(taskId)?.(); observers.delete(taskId);
+    }).catch(error => { if (!disposed && !ctx.signal.aborted) console.error('[courses] worker wait failed:', error); });
+  }
+  async function startDesign(courseId) {
+    alive();
+    const model = await resolveModel(store.get().settings);
+    const c = domain.course(store.get(), courseId);
+    if (c.status !== 'intake') fail('This course already has its outline.');
+    if (c.intakeChatId) fail('This course is being set up in its setup session. Finish it there.');
+    if (!c.intakeDigest) fail('This course was not started from an earlier session.');
+    if (c.design?.status === 'designing') return;
+    const requestId = randomUUID();
+    const prompt = `${c.statedGoal ? `## The learner's stated goal for the course\n${c.statedGoal}\n\n` : ''}## The earlier session\n${c.intakeDigest}`;
+    change(s => { domain.course(s, courseId).design = { status: 'designing', requestId, startedAt: Date.now() }; });
+    try {
+      const task = ctx.workers.start('design-course-v1', { requestId, input: { courseId }, prompt, model, purpose: 'background', maxTurns: 6, timeoutMs: 900000, options: { timeoutMs: 420000 } });
+      change(s => { domain.course(s, courseId).design.taskId = task.id; });
+      watchDesign(courseId, requestId, task.id);
+    } catch (error) {
+      change(s => { domain.course(s, courseId).design = { status: 'failed', error: `Could not start: ${error.message}` }; });
+      throw error;
+    }
+  }
+  function reconcileDesigns() {
+    const tasks = ctx.workers.list();
+    for (const c of store.get().courses) {
+      const d = c.design; if (d?.status !== 'designing') continue;
+      const task = tasks.find(t => t.requestId === d.requestId);
+      if (!task) change(s => { domain.course(s, c.id).design = { status: 'failed', error: 'Designing the course was interrupted before it started.' }; });
+      else if (TERMINAL.includes(task.status)) settleDesign(c.id, d.requestId, task);
+      else watchDesign(c.id, d.requestId, task.id);
+    }
+  }
+  ctx.cleanup(ctx.workers.register({ id: 'design-course-v1', instructions: prompts.courseDesignInstructions, resultSchema: prompts.outlineParameters, validateResult: domain.validateOutline }));
   ctx.cleanup(ctx.workers.register({ id: 'plan-unit-v1', instructions: prompts.unitPlanInstructions, resultSchema: prompts.unitPlanSchema, validateResult: domain.validateUnitPlan }));
   ctx.cleanup(ctx.workers.register({ id: 'unit-quiz-v1', instructions: prompts.quizInstructions, resultSchema: prompts.quizSchema, validateResult: domain.validateQuiz }));
   reconcile();
+  reconcileDesigns();
 
   // ── session instructions and tools (only in sessions this plugin started) ──
   // Lessons mention audio only when a voice can actually speak the course's language.
@@ -366,7 +426,8 @@ function activate(ctx) {
       if (c.intakeChatId && !intakeMissing) sessions[c.intakeChatId] = { type: 'intake', courseId: c.id };
       return {
         id: c.id, title: c.title, goal: c.goal, subject: c.subject, status: c.status, archived: !!c.archived, createdAt: c.createdAt, updatedAt: c.updatedAt,
-        intakeChatId: intakeMissing ? null : c.intakeChatId, sourceTitle: c.sourceTitle ?? null, profile: c.profile, teachingNotes: c.teachingNotes,
+        intakeChatId: intakeMissing ? null : c.intakeChatId, sourceTitle: c.sourceTitle ?? null,
+        design: c.design ? { status: c.design.status, error: c.design.error ?? null, activity: activity(c.design.taskId) ?? null } : null, profile: c.profile, teachingNotes: c.teachingNotes,
         progress: domain.progress(c), next, modules,
         language: c.language || null,
         review: (() => { const q = trainer.queue(s, { courseId: c.id }, now); return { total: items.length, due: q.ready.length + q.review.length, fresh: q.fresh.length, lessonDue: items.filter(i => i.schedule.state === 2 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
@@ -413,6 +474,27 @@ function activate(ctx) {
     });
     return { courseId: created.id, ...intakeOpening(created) };
   });
+  // Converting a session: the outline is designed in the background from the
+  // session's record, with no assessment session. If it fails, the course is an
+  // ordinary one awaiting setup, so the learner can still take the assessment route.
+  register('convert-session', async input => {
+    const record = session(input.sourceChatId);
+    const digest = domain.sessionDigest(record);
+    if (!digest) fail('That session has nothing in it to build a course from.');
+    const stated = input.goal === undefined || input.goal === null || String(input.goal).trim() === '' ? null : domain.text(input.goal, 'Goal', 4000);
+    const now = Date.now();
+    const created = change(s => {
+      const c = {
+        id: domain.newId('c'), title: domain.clip(record.title, 60), goal: stated ?? `Continue “${domain.clip(record.title, 80)}” as a course.`, statedGoal: stated, subject: 'general', status: 'intake', createdAt: now, updatedAt: now,
+        intakeChatId: null, intakeDigest: digest, sourceChatId: input.sourceChatId, sourceTitle: record.title, profile: '', teachingNotes: '', notes: [], modules: [],
+      };
+      s.courses.push(c);
+      return c;
+    });
+    await startDesign(created.id);
+    return { courseId: created.id, state: view() };
+  });
+  register('design-course', async input => { await startDesign(domain.course(store.get(), input?.courseId).id); return view(); });
   function intakeOpening(c) {
     return {
       title: `Course setup: ${domain.clip(c.goal, 36)}`,
@@ -430,6 +512,8 @@ function activate(ctx) {
     change(s => {
       const c = domain.course(s, input.courseId);
       if (Object.hasOwn(s.bindings, id)) fail('That session is already linked to a course.');
+      if (c.design?.status === 'designing') fail('This course is being designed. Wait for it to finish.');
+      delete c.design;
       c.intakeChatId = id; s.bindings[id] = { type: 'intake', courseId: c.id };
     });
     return view();
@@ -543,6 +627,7 @@ function activate(ctx) {
   });
   register('delete-course', input => {
     const c = domain.course(store.get(), input.courseId);
+    if (c.design?.status === 'designing' && c.design.taskId) { try { ctx.workers.cancel(c.design.taskId); } catch { /* already finished */ } }
     for (const { unit } of domain.units(c)) for (const j of [unit.plan, unit.quiz]) if (j.taskId && ['planning', 'generating'].includes(j.status)) { try { ctx.workers.cancel(j.taskId); } catch { /* already finished */ } }
     change(s => {
       s.courses = s.courses.filter(x => x.id !== c.id);

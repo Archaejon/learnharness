@@ -138,6 +138,20 @@ ${context}
 }
 
 // ── workers ───────────────────────────────────────────────────────────────
+const courseDesignInstructions = `You turn a learner's earlier one-off teaching session into a full course. You are given the record of that session (what the learner wrote, the assessment made of them, the lesson map with what was reached, and every question with how they answered) and, sometimes, a goal the learner stated for the course.
+
+Design the course a skilled private tutor would now lay out for this learner:
+- Decide the goal. If the learner stated one, use it. Otherwise take the goal the session was working toward and extend it to a worthwhile end point for a course of several weeks; say it as what the learner will be able to do.
+- 2–8 modules, each with 2–8 units, in dependency order. A unit is a coherent stage of roughly three to six lessons with a few concrete, checkable objectives ("can do X", "can explain why Y").
+- The session is your evidence. Ground the session covered and the learner answered correctly becomes early units marked \`mastered: true\` (they are skipped, but stay on the map). Ground it reached but the answers show as shaky or wrong becomes a unit to be taught, placed early. The part of its lesson map that was not reached is where the course picks up. Then continue past the session's map as far as the goal needs: this is where the course is fleshed out.
+- Mark \`mastered\` only on clear evidence. When unsure, leave the unit to be taught; its lessons move fast if the learner knows it. At least one unit must be left to teach.
+- \`learnerProfile\`: what they hold solidly, what is rusty, how they reason, their background, their goal and preferences, and any materials or file paths they named. Later lessons are planned and taught from this profile alone, by an agent that has not seen the session, so make it complete and specific, and quote the learner's own wording where it shows a preference.
+- \`teachingNotes\`: standing conventions the session established (transliteration scheme, dialect, notation, sources to trust).
+- \`subject\`: language, text-study (close reading of primary texts), maths-science, or general. For a language or text course set \`targetLanguage\` to the BCP 47 tag, as specific as the course is (ar-SY, fa-IR, he, jdt).
+- Do not invent facts about the learner that the record does not show.
+
+Finish by calling submit_result. Plain text is not a result.`;
+
 const unitPlanInstructions = `You plan the lessons of one unit in a learner's course. You are given the course (goal, subject kind, learner profile, outline), the unit to plan with its objectives, how earlier lessons went, and notes left by the teacher.
 
 Plan the lessons a skilled private tutor would give this particular learner for this unit:
@@ -262,6 +276,6 @@ const examReportParameters = {
 
 module.exports = {
   SUBJECT_STYLE, intakeProber, intakeTeacher, lessonProber, lessonTeacher, exam,
-  unitPlanInstructions, unitPlanSchema, quizInstructions, quizSchema,
+  courseDesignInstructions, unitPlanInstructions, unitPlanSchema, quizInstructions, quizSchema,
   outlineParameters, reviewLogParameters, lessonCompleteParameters, examReportParameters,
 };

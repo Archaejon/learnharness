@@ -114,7 +114,7 @@ export function activate(ctx) {
     const archivedButton = kit.button(headerActions, 'Show archived', () => { showArchived = !showArchived; archivedButton.update({ label: showArchived ? 'Hide archived' : 'Show archived' }); if (snapshot) draw(snapshot); }, signal, { variant: 'ghost' });
 
     function newCourseDialog() {
-      kit.dialog('New course', signal, ({ root: body, actions, signal: ds, run }) => {
+      kit.dialog('New course', signal, ({ root: body, actions, signal: ds, run, close }) => {
         body.append(el('p', 'cr-muted', 'Say what you want to be able to do, and anything about where you are now. A short assessment follows, then a course outline for you to approve.'));
         const goal = kit.field(body, 'What do you want to learn?', '', 'textarea');
         goal.placeholder = 'For example: hold everyday conversations in Damascene Arabic. I finished two units of an app course and can read the script.';
@@ -126,6 +126,15 @@ export function activate(ctx) {
           for (const session of sessions) source.append(Object.assign(el('option', '', session.title), { value: session.id }));
         }).catch(() => { /* the course can still start fresh */ });
         body.append(el('p', 'cr-muted', 'Choosing a session lets the course pick up where that session stopped, without re-testing what it already showed.'));
+        // With a session chosen, the course can be designed from its record alone.
+        const convert = kit.button(actions, 'Convert without assessment', run(async () => {
+          if (!source.value) throw new Error('Choose the session to convert first.');
+          const result = await ctx.call('convert-session', { sourceChatId: source.value, goal: goal.value });
+          publish(result.state); setFocused(result.courseId); focusedCourse = result.courseId; close(); if (snapshot) draw(snapshot);
+        }), ds);
+        const syncConvert = () => { convert.slot.hidden = !source.value; };
+        source.addEventListener('change', syncConvert, { signal: ds }); syncConvert();
+        body.append(el('p', 'cr-muted', 'Convert without assessment designs the outline in the background from what the session already shows; the goal above is then optional.'));
         kit.button(actions, 'Start', run(async () => {
           if (!goal.value.trim()) throw new Error('Say what you want to learn first.');
           await createCourse(goal.value, source.value || null);
@@ -318,6 +327,16 @@ export function activate(ctx) {
       const controls = el('div', 'cr-row-actions'); head.append(controls);
       kit.button(controls, 'Course options', anchor => courseMenu(course, anchor, rs), rs, { variant: 'ghost', icon: icons.more, iconOnly: true, size: 'icon-sm' });
       rail.append(el('p', 'cr-goal', course.goal));
+      if (course.status === 'intake' && course.design?.status === 'designing') {
+        const activity = course.design.activity && !['running', 'queued'].includes(course.design.activity) ? course.design.activity : 'This usually takes a few minutes; you can leave this page.';
+        rail.append(el('p', 'cr-working', `Designing this course from “${course.sourceTitle ?? 'your earlier session'}”… ${activity}`)); return;
+      }
+      if (course.status === 'intake' && course.design?.status === 'failed') {
+        rail.append(Object.assign(el('p', 'cr-error', course.design.error || 'Designing the course failed.'), { role: 'alert' }));
+        const row = el('div', 'cr-rail-actions'); rail.append(row);
+        kit.button(row, 'Try again', guarded(() => mutate('design-course', { courseId: course.id })), rs, { variant: 'default' });
+        rail.append(el('p', 'cr-muted', 'Or set it up with a short assessment instead:')); nextStep(rail, course, rs); return;
+      }
       if (course.status === 'intake') { rail.append(el('p', 'cr-muted', 'Setting up: finish the short assessment and approve the outline in the setup session.')); nextStep(rail, course, rs); return; }
       if (course.status === 'list') {
         const r = course.review;
@@ -522,7 +541,7 @@ export function activate(ctx) {
     const listed = () => [...(snapshot?.courses ?? [])].filter(c => !c.archived).sort((a, b) => b.updatedAt - a.updatedAt);
     const detail = c => {
       const due = c.review.due ? ` · ${c.review.due} to review` : '';
-      if (c.status === 'intake') return 'Setting up';
+      if (c.status === 'intake') return c.design?.status === 'designing' ? 'Designing the course…' : c.design?.status === 'failed' ? 'Design failed' : 'Setting up';
       if (!c.progress.unitsTotal) return `${c.review.total} item${c.review.total === 1 ? '' : 's'}${due}`;
       return `${c.progress.unitsDone} of ${c.progress.unitsTotal} units · ${c.progress.lessonsDone} lesson${c.progress.lessonsDone === 1 ? '' : 's'} done${due}`;
     };
