@@ -26,6 +26,21 @@ A layer above the single teaching session:
 - **Course sessions are contained.** Lessons, setup and examiner sessions are started with `listed: false`, so they do not appear in the sidebar's session list; they are opened from the course map, and each carries a *Course* button back.
 - **Sentence blocks** (language courses): the teacher writes model sentences in a `sentence` fence, marking blocks as `[text]n` on the target, reading and meaning lines. The lesson shows them in matching colours; pointing at a block lights its counterparts. With `build`, only the meaning is shown and the learner assembles the sentence before revealing it. The format and the rhythm (whole sentence, blocks, recall, recombine) are in `prompts.cjs`; the renderer is `sentence.js`.
 
+## Reading practice (comprehensible input)
+
+Each unit of a language or text course has a **Read** tile, and the course rail a **Reading** entry: a library of texts the learner can mostly understand already (`plugins/courses/src/input.cjs`, `sources.cjs`, `reader.js`).
+
+- **Level is measured, not only labelled.** For any text the plugin computes the share of its words the learner holds: every word of the review items they have seen, plus every word of the texts they have marked as read. Roughly 88% and up is shown as "Right level". A course also carries a CEFR level (A1–C2), set by the outline or by hand, which the passage writer uses and which later sources can filter by. The matching is by written form: case, pointing and diacritics are ignored, and one attached Arabic or Hebrew particle and the Arabic article are stripped, but it does not know inflection, so it undercounts for heavily inflected text.
+- **Sources.**
+  - *Written for you*: a worker (`graded-passage-v1`) writes a short story or dialogue from the taught words and patterns with a set number of new words, plus comprehension questions. Its declared new words are the only ones counted as unknown. It is model output and is labelled as such.
+  - *Sefaria* (`/api/v3/texts/{ref}?version=primary&version=translation`): Hebrew and Aramaic texts with an English translation, verse-aligned, licences of both versions kept in the credit line, footnotes and paragraph marks removed, vowel points kept, cantillation optional. *Next* continues to the following section.
+  - *Quran* (api.alquran.cloud): Uthmani text (Tanzil), Saheeh International translation and a transliteration, by surah and verse range.
+  - *Tatoeba* (`api.tatoeba.org/v1/sentences`): translated sentences in the course's language, in its own script, most-known first. Coverage differs enormously by language (Persian and Hebrew are large; Levantine and Moroccan Arabic are a few hundred; Juhuri a handful).
+  - *Paste or import*: any text, or the text of a web page fetched once at the learner's request (for example a story on stmegi.com). The learner's own line-for-line translation is used if given; otherwise a worker (`gloss-text-v1`) translates and transliterates it, marked as unchecked.
+- **The reader** shows the text line by line with translations hidden until asked for, an optional pronunciation line, audio through the course's speech provider, and unknown words underlined. Tapping a word keeps it as a review item with the sentence as its example. Time on the page is counted while the window is visible and shown per course.
+- **Storage.** One file per text under `core-plugin-data/courses/readings/`; the main snapshot holds an index (`readings`) and background jobs (`inputJobs`). Deleting a course removes its texts.
+- **Not built yet:** video. The plan is in [input-video-plan.md](input-video-plan.md).
+
 ## Deliberate differences from the teaching theory
 
 [The teaching theory](teaching-methodology.md) says the plan tree's resolution must not leak into the lesson and that planning searches for the minimal tree from current understanding to the goal. Courses keeps both inside a lesson and adds a coarser, durable frame around lessons:

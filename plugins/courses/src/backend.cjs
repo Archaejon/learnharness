@@ -7,6 +7,7 @@ const scheduler = require('./scheduler.cjs');
 const trainer = require('./trainer.cjs');
 const anki = require('./anki.cjs');
 const speech = require('./tts.cjs');
+const { createInput } = require('./input.cjs');
 
 const fail = (message) => { throw new Error(message); };
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'interrupted'];
@@ -394,6 +395,9 @@ function activate(ctx) {
 
   // ── view model ────────────────────────────────────────────────────────────
   function sessionIds() { try { return new Set(ctx.learning.listSessions().map(s => s.id)); } catch { return null; } }
+  // `input` is created after the first handlers are declared; the view only runs later.
+  let readingLibrary = null;
+  const inputTotals = (s, courseId) => (readingLibrary ? readingLibrary.totals(s, courseId) : { readings: 0, finished: 0, seconds: 0, working: false });
   function activity(taskId) { if (!taskId) return undefined; try { const t = ctx.workers.get(taskId); return t.activity || t.status; } catch { return undefined; } }
   function view() {
     alive();
@@ -429,7 +433,7 @@ function activate(ctx) {
         intakeChatId: intakeMissing ? null : c.intakeChatId, sourceTitle: c.sourceTitle ?? null,
         design: c.design ? { status: c.design.status, error: c.design.error ?? null, activity: activity(c.design.taskId) ?? null } : null, profile: c.profile, teachingNotes: c.teachingNotes,
         progress: domain.progress(c), next, modules,
-        language: c.language || null,
+        language: c.language || null, level: c.level ?? null, input: inputTotals(s, c.id),
         review: (() => { const q = trainer.queue(s, { courseId: c.id }, now); return { total: items.length, due: q.ready.length + q.review.length, fresh: q.fresh.length, lessonDue: items.filter(i => i.schedule.state === 2 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
       };
     });
@@ -446,6 +450,9 @@ function activate(ctx) {
   function register(name, handler) { ctx.handle(name, (input = {}) => { alive(); if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Invalid operation input.'); return handler(input); }); }
   const chatId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value) ? value : fail('Invalid session ID.');
   const session = (id) => ctx.learning.getSession(chatId(id)) ?? fail('That session no longer exists.');
+
+  // Reading practice: its own operations and workers (input.cjs).
+  readingLibrary = createInput({ ctx, store, change, register, notify, alive, resolveModel, domain, isDisposed: () => disposed || ctx.signal.aborted, observers });
 
   register('get-state', view);
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
@@ -629,13 +636,16 @@ function activate(ctx) {
     const c = domain.course(store.get(), input.courseId);
     if (c.design?.status === 'designing' && c.design.taskId) { try { ctx.workers.cancel(c.design.taskId); } catch { /* already finished */ } }
     for (const { unit } of domain.units(c)) for (const j of [unit.plan, unit.quiz]) if (j.taskId && ['planning', 'generating'].includes(j.status)) { try { ctx.workers.cancel(j.taskId); } catch { /* already finished */ } }
+    const readings = readingLibrary.removeCourse(c.id);
     change(s => {
+      readings.apply(s);
       s.courses = s.courses.filter(x => x.id !== c.id);
       const itemIds = new Set(Object.values(s.items).filter(i => i.courseId === c.id).map(i => i.id));
       for (const id of itemIds) delete s.items[id];
       s.reviews = s.reviews.filter(r => !itemIds.has(r.itemId));
       for (const [id, b] of Object.entries(s.bindings)) if (b.courseId === c.id) delete s.bindings[id];
     });
+    readings.cleanup();
     return view();
   });
   // Vocabulary lists: items without lessons, for words gathered elsewhere.

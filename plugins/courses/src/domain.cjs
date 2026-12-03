@@ -169,6 +169,8 @@ function applyOutline(c, raw, now) {
   c.profile = text(raw.learnerProfile, 'learnerProfile', 6000);
   c.teachingNotes = text(raw.teachingNotes, 'teachingNotes', 3000, { optional: true });
   c.language = languageTag(raw.targetLanguage, 'targetLanguage');
+  // CEFR-style level for a language course, used to pick reading and listening material.
+  if (raw.level !== undefined && raw.level !== null && raw.level !== '') { if (!['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].includes(raw.level)) fail('level must be one of A1, A2, B1, B2, C1, C2.'); c.level = raw.level; }
   c.modules = modules; c.status = 'active'; c.updatedAt = now;
   return c;
 }

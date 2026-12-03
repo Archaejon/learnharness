@@ -214,6 +214,7 @@ const outlineParameters = {
     subject: { type: 'string', enum: ['language', 'text-study', 'maths-science', 'general'], description: 'Selects the teaching style used in lessons. text-study = close reading of primary texts.' },
     goal: { type: 'string', description: 'What the learner will be able to do at the end of the course.' },
     targetLanguage: { type: 'string', description: 'For a language or text-study course: the BCP 47 tag of the language being learned, as specific as the course is, e.g. ar-SY (Damascene), ar (Standard Arabic), ar-MA, fa-IR, he, jdt. Used for pronunciation audio.' },
+    level: { type: 'string', enum: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'], description: 'For a language course: the learner\'s present overall level on the CEFR scale, judged from the evidence. It selects reading and listening material; leave it out for other subjects.' },
     learnerProfile: { type: 'string', description: 'Markdown. What the learner holds solidly, what is rusty, how they reason, background, preferences, and their materials with file paths. Later lessons are taught from this alone.' },
     teachingNotes: { type: 'string', description: 'Optional standing advice for every lesson of this course (conventions, transliteration scheme, sources to trust, things to avoid).' },
     modules: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['title', 'units'], properties: {

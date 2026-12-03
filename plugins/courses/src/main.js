@@ -3,6 +3,7 @@ import { openQuiz } from './quiz.js';
 import { openTrainer } from './trainer.js';
 import { openItems } from './items.js';
 import { openUnitReview } from './unit-review.js';
+import { openInput } from './reader.js';
 import { createSpeech, registerSayBlock } from './speech.js';
 import { registerSentenceBlock } from './sentence.js';
 
@@ -214,6 +215,7 @@ export function activate(ctx) {
       { key: 'delete', label: 'Delete…', onSelect: () => deleteDialog(course) },
     ], rs);
     const practiseUnit = (course, unit) => openTrainer({ ctx, kit, speech, unitId: unit.id, practice: true, title: unit.title, signal, getSettings: () => snapshot?.settings, onChanged: () => { void refresh(); } });
+    const readInput = (course, unit = null) => openInput({ ctx, kit, speech, course, unit, signal, onChanged: () => { void refresh(); } });
     const reviewUnit = (course, unit) => openUnitReview({ ctx, kit, speech, course, unit, signal, openLesson: guarded(openLesson), practise: () => practiseUnit(course, unit) });
 
     function lessonDetail(parent, course, unit, lesson, index, rs) {
@@ -305,6 +307,7 @@ export function activate(ctx) {
       // The unit's own tools sit beside its lessons.
       const anyDone = unit.lessons.some(l => l.status === 'done');
       if (unit.items.total) sideTile(nodes, 'Aa', 'Practice', `Practise this unit's ${unit.items.total} items (does not change the review schedule)`, () => practiseUnit(course, unit), rs, unit.items.due ? 'cr-node-due' : '');
+      if (course.language || course.subject === 'language' || course.subject === 'text-study') sideTile(nodes, '❝', 'Read', 'Reading practice at your level: texts written for you, open sources, or your own', () => readInput(course, unit), rs, course.input?.working ? 'cr-node-due' : '');
       if (anyDone) sideTile(nodes, '☰', 'Review', 'Everything this unit covered, in one place', () => reviewUnit(course, unit), rs);
       if (unit.status === 'quiz' || unit.status === 'complete' || unit.quiz.status !== 'none') {
         const q = unit.quiz, label = q.status === 'generating' ? 'Writing…' : q.attempts.length ? `Quiz ${percent(q.attempts.at(-1).score)}` : 'Quiz';
@@ -357,6 +360,11 @@ export function activate(ctx) {
       const row = el('div', 'cr-rail-actions'); rail.append(row);
       if (r.due || r.fresh) kit.button(row, 'Start review', () => review(course), rs);
       if (r.total) kit.button(row, 'All items', () => browse(course), rs, { variant: 'ghost' });
+      if (course.language || course.subject === 'language' || course.subject === 'text-study') {
+        const i = course.input ?? { readings: 0, finished: 0, seconds: 0 };
+        const reading = el('div', 'cr-rail-actions'); rail.append(reading);
+        kit.button(reading, i.readings ? `Reading · ${i.finished}/${i.readings} read · ${Math.round(i.seconds / 60)} min` : 'Reading practice', () => readInput(course), rs, { variant: 'ghost' });
+      }
       const index = el('nav', 'cr-module-index'); rail.append(index);
       course.modules.forEach((module, moduleIndex) => {
         const section = el('section', 'cr-module'); path.append(section);
