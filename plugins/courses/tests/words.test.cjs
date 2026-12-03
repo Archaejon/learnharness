@@ -111,3 +111,31 @@ test('a lesson collects its words, the teacher\'s own item wins, and practice gi
   assert.match(brief, /Words that are not sticking yet[\s\S]*كبير \(kbīr\) — big/);
   assert.match(brief, /every numbered block that has a target and a meaning becomes a word/);
 });
+
+test('a form label makes a shared meaning answerable', () => {
+  const { fenceWords } = require('../src/words.cjs');
+  const trainer = require('../src/trainer.cjs');
+  const scheduler = require('../src/scheduler.cjs');
+  const words = fenceWords('lang=ar-SY', 'target: [طبختي]1 [اليوم]2؟\nreading: [ṭabaxti]1 [il-yōm]2?\nmeaning: [did you cook]1 [today]2?\nforms: 1 = you, fem. sing.');
+  assert.equal(words[0].form, 'you, fem. sing.');
+  assert.equal(words[1].form, undefined);
+  const item = (id, fields) => ({ id, courseId: 'c', kind: 'vocab', prompt: fields.meaning, answer: fields.term, fields, schedule: scheduler.createSchedule(0), createdAt: 0 });
+  const state = { settings: { tts: {} }, items: {
+    a: item('a', { term: 'طبختي', reading: 'ṭabaxti', meaning: 'did you cook', form: 'you, fem. sing.' }),
+    b: item('b', { term: 'طبخت', reading: 'ṭabaxt', meaning: 'did you cook', form: 'you, masc. sing.' }),
+    c: item('c', { term: 'إنتَ', reading: 'inta', meaning: 'you' }), d: item('d', { term: 'إنتِ', reading: 'inti', meaning: 'you' }),
+    e: item('e', { term: 'كتابك', meaning: 'your book (to a man)' }),
+  } };
+  const produce = (id) => { let card; do card = trainer.buildCard(state, state.items[id], 0, Math.random); while (card.mode !== 'production'); return card; };
+  const a = produce('a');
+  assert.equal(a.front.text, 'did you cook');
+  assert.equal(a.front.form, 'you, fem. sing.');
+  assert.equal(a.front.not, undefined, 'the form already tells the two apart');
+  assert.deepEqual(a.typed.rivals.map(r => r.form), ['you, masc. sing.']);
+  assert.match(a.back.text, /you, fem\. sing\./);
+  // Without a form, the card at least names the word that is not meant.
+  assert.deepEqual(produce('c').front.not.map(n => n.term), ['إنتِ']);
+  assert.equal(trainer.ambiguous(state, state.items.c), true);
+  assert.equal(trainer.ambiguous(state, state.items.a), false);
+  assert.deepEqual(trainer.formOf(state.items.e), { meaning: 'your book', form: 'to a man', own: false });
+});

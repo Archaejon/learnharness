@@ -462,7 +462,7 @@ function activate(ctx) {
   // Video for listening practice (videos.cjs).
   videoLibrary = createVideos({ ctx, store, change, register, domain });
   // Words collected from lessons, and how well each is known (words.cjs).
-  wordBook = createWords({ ctx, store, change, register, domain });
+  wordBook = createWords({ ctx, store, change, register, domain, notify, resolveModel, observers, isDisposed: () => disposed || ctx.signal.aborted });
 
   register('get-state', view);
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });

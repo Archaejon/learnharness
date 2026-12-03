@@ -112,6 +112,17 @@ The item browser's **Import vocabulary…** dialog takes pasted lines or an Anki
 
 Limits: a block's meaning is the teacher's gloss for that sentence, so two forms can share a gloss (the instructions ask for glosses that stand alone); a session whose record was deleted cannot be read; at most 60 words are collected per lesson.
 
+### Which form a word is
+
+Several words can share one meaning in the learner's language ("you", "did you cook", "your"), differing by person, gender or number. A card that shows only the meaning then has more than one right answer. Each vocabulary item can carry `fields.form`, a short label such as "you, fem. sing.":
+
+- The teacher writes it on a `forms:` line of the `sentence` fence (`forms: 2 = you, masc. sing.; 4 = plural`), and in `fields.form` of its own items. The sentence shows the label under the meaning block.
+- A produce card shows the label with the meaning before the learner answers. Read and listen cards show it with the answer.
+- If two words share a meaning and no label tells them apart, the produce card names the one that is not asked for.
+- A typed answer that is another word with the same meaning is reported as "right meaning, other form", and Hard is suggested instead of Again.
+- Words collected before labels existed get them from **Add grammar tags** on the Words page: one call to the planning model (`tag-words-v1`) labels up to 120 words and marks each as checked. The label can also be edited by hand under Edit items.
+- Unpointed scripts write some forms alike (inta / inti). Two entries with the same spelling are separate words when their readings differ and their pointing, meaning or form differs too.
+
 ## Speech
 
 Settings → Courses → Speech selects a provider: Azure Speech, OpenAI, ElevenLabs, or the computer's built-in voices. Provider audio is requested by the plugin backend with the learner's own key, cached under `core-plugin-data/courses/tts-cache/` keyed by provider, voice, rate and text, and played in the window. Keys live in `core-plugin-data/courses/secrets.json` (owner-only), never in the main snapshot and never sent to the window.

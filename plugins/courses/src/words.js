@@ -79,6 +79,20 @@ export function openWords({ ctx, kit, speech, scope, title, signal, onChanged, t
       if (waiting) kit.button(actions, `Practise ${waiting} now`, () => go(false), ps, { variant: 'default' }).slot.setAttribute('data-plugin-initial-focus', '');
       kit.button(actions, 'Go through all once', () => go(true), ps, { title: 'Extra practice that does not change the review schedule' });
       if (browse && !data.scope.lessonId) kit.button(actions, 'Edit items…', () => { handle?.dispose(); browse(); }, ps, { variant: 'ghost' });
+      // Words collected before forms were recorded: a model reads them once and labels who, gender and number.
+      const forms = data.forms;
+      if (forms?.available && (forms.untagged || forms.status)) {
+        const note = el('div', 'cr-vw-tagging'); body.append(note);
+        if (forms.status === 'working') { note.append(el('p', 'cr-muted', 'Adding grammar tags (who, gender, number) to your words…')); setTimeout(() => { if (!ps.aborted) load().catch(showError); }, 3000); }
+        else {
+          if (forms.error) note.append(el('p', 'cr-error', forms.error));
+          if (forms.untagged) {
+            note.append(el('p', 'cr-muted', `${plural(forms.untagged, 'word')} ${forms.untagged === 1 ? 'has' : 'have'} no grammar tag yet. A tag says which form a word is (for example “you, fem. sing.”) and is shown with the meaning when you are asked to produce it, so each prompt has one answer.`));
+            const row = el('div', 'cr-actions'); note.append(row);
+            kit.button(row, 'Add grammar tags', () => { ctx.call('tag-words', { courseId: data.scope.courseId }).then(load).catch(showError); }, ps, { title: 'Uses one call to your planning model' });
+          }
+        }
+      }
       const chips = el('div', 'cr-tabs cr-vw-filters'); body.append(chips);
       const matches = (word, key) => key === 'all' || (key === 'now' ? word.isDue || (word.stage === 'new' && !word.suspended) : word.stage === key);
       for (const [key, label] of FILTERS) {
@@ -103,7 +117,10 @@ export function openWords({ ctx, kit, speech, scope, title, signal, onChanged, t
         const main = el('div', 'cr-vw-main'); row.append(main);
         if (word.term) {
           const term = el('span', 'cr-vw-term', word.term); term.dir = 'auto'; if (word.language) term.lang = word.language;
-          main.append(term, el('span', 'cr-muted', [word.reading, word.meaning ?? word.prompt].filter(Boolean).join(' · ')));
+          const gloss = el('span', 'cr-muted', [word.reading, word.meaning ?? word.prompt].filter(Boolean).join(' · '));
+          if (word.form && !(word.meaning ?? '').includes(`(${word.form})`)) gloss.append(' ', el('span', 'cr-card-form-chip cr-vw-form', word.form));
+          else if (word.ambiguous) { const warn = el('span', 'cr-vw-ambiguous', 'same meaning as another word'); warn.title = 'Another of your words has this meaning and nothing tells them apart. Add a form (who, gender, number) with “Add grammar tags”, or edit the item.'; gloss.append(' ', warn); }
+          main.append(term, gloss);
           if (word.example) { const example = el('span', 'cr-muted cr-vw-example', word.example); example.dir = 'auto'; example.title = word.exampleMeaning ?? ''; main.append(example); }
         } else main.append(el('span', 'cr-vw-prompt', word.prompt), el('span', 'cr-muted', word.answer));
         const state = el('div', 'cr-vw-state'); row.append(state);

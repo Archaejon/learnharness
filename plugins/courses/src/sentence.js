@@ -7,6 +7,7 @@
 //   reading: [keef]1 [ḥaḍərtak]2?
 //   meaning: [How]1 are [you]2?
 //   literal: How your-presence?
+//   forms: 2 = you, masc. sing.
 //   tags: formal, to a man
 //   ```
 //
@@ -15,7 +16,7 @@
 import { el } from './ui.js';
 
 const PALETTE = ['#38bdf8', '#f472b6', '#facc15', '#4ade80', '#c084fc', '#fb923c', '#2dd4bf', '#f87171'];
-const KEYS = ['target', 'reading', 'meaning', 'literal', 'tags', 'note'];
+const KEYS = ['target', 'reading', 'meaning', 'literal', 'tags', 'note', 'forms'];
 
 /** "[How]1 are [you]2?" → [{text:'How', block:1}, {text:' are '}, {text:'you', block:2}, {text:'?'}] */
 export function parseBlocks(line) {
@@ -52,6 +53,9 @@ export function registerSentenceBlock(ctx, kit, speech) {
     if (block.incomplete || !data.target || !data.meaning) { root.append(el('pre', 'cr-sentence-raw', block.source)); return () => root.remove(); }
     const target = parseBlocks(data.target), meaning = parseBlocks(data.meaning), reading = data.reading ? parseBlocks(data.reading) : null;
     const spoken = plain(target);
+    // forms: 2 = you, masc. sing.; 4 = plural — which form a block is, shown under its meaning.
+    const forms = new Map();
+    for (const part of (data.forms ?? '').split(';')) { const m = /^\s*(\d{1,2})\s*[=:]\s*(.*\S)\s*$/.exec(part); if (m) forms.set(Number(m[1]), m[2]); }
     let scope = null;
     const draw = () => {
       scope?.abort(); scope = new AbortController(); root.replaceChildren();
@@ -64,7 +68,9 @@ export function registerSentenceBlock(ctx, kit, speech) {
           if (part.block) {
             span.style.color = PALETTE[(part.block - 1) % PALETTE.length]; span.dataset.block = String(part.block);
             const partner = reading?.find(r => r.block === part.block)?.text;
-            if (partner && className !== 'cr-sentence-reading') span.title = partner;
+            const form = forms.get(part.block);
+            if (className !== 'cr-sentence-reading' && (partner || form)) span.title = [partner, form].filter(Boolean).join(' · ');
+            if (form && className === 'cr-sentence-meaning') { span.classList.add('cr-block-tagged'); span.append(el('small', 'cr-block-form', form)); }
             chips.push(span);
           }
           row.append(span);

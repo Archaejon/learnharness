@@ -358,3 +358,16 @@
 .cr-root .cr-vw-chip { padding: 2px 10px; border-radius: 999px; font-size: 15px; border: 1px solid color-mix(in srgb, var(--cr-stage) 50%, transparent); background: color-mix(in srgb, var(--cr-stage) 10%, transparent); font-family: var(--font-prose, ui-sans-serif, system-ui, sans-serif); }
 .cr-root.cr-vws-card .cr-actions { justify-content: flex-start; }
 .cr-root .cr-vw-main > * { text-align: left; }
+
+/* Which form a word is (who, gender, number) */
+.cr-card-form { margin: 6px 0 0; text-align: center; }
+.cr-card-form-chip { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.85rem; font-weight: 600; color: var(--cr-blue); background: color-mix(in srgb, var(--cr-blue) 14%, transparent); border: 1px solid color-mix(in srgb, var(--cr-blue) 45%, transparent); }
+.cr-vw-form { font-size: 0.72rem; padding: 0 7px; font-weight: 500; }
+.cr-card-not { margin: 8px 0 0; text-align: center; font-size: 0.85rem; }
+.cr-card-not-term { font-weight: 600; }
+.cr-verdict.cr-near { color: var(--cr-amber); }
+.cr-vw-ambiguous { font-size: 0.72rem; color: var(--cr-amber); border-bottom: 1px dotted currentColor; cursor: help; }
+.cr-vw-tagging { margin: 10px 0; padding: 10px 12px; border: 1px dashed color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; }
+.cr-vw-tagging p { margin: 0 0 8px; }
+.cr-sentence .cr-block-tagged { display: inline-flex; flex-direction: column; align-items: center; vertical-align: top; }
+.cr-block-form { font-size: 0.6em; line-height: 1.2; opacity: 0.85; font-weight: 400; white-space: nowrap; }

@@ -45,6 +45,13 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, prac
         if (card.front.large) { const big = el('div', 'cr-card-term', card.front.text); big.dir = 'auto'; if (card.front.language) big.lang = card.front.language; front.append(big); }
         else kit.markdown(front, card.front.text, ps, 'cr-markdown cr-card-prompt');
       }
+      // Which form is asked for, so the prompt has one answer.
+      if (card.front.form) { const form = el('p', 'cr-card-form'); form.append(el('span', 'cr-card-form-chip', card.front.form)); front.append(form); }
+      if (card.front.not?.length) {
+        const not = el('p', 'cr-muted cr-card-not', 'Several of your words mean this. Not asked for here: ');
+        card.front.not.forEach((other, index) => { const term = el('span', 'cr-card-not-term', other.term); term.dir = 'auto'; if (other.reading) term.title = other.reading; not.append(...(index ? [', '] : []), term, ...(other.reading ? [` (${other.reading})`] : [])); });
+        front.append(not);
+      }
       let input = null;
       if (card.typed) {
         input = el('input', 'cr-input cr-typed'); input.type = 'text'; input.autocomplete = 'off'; input.spellcheck = false; input.dir = 'auto';
@@ -67,8 +74,12 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, prac
           input.readOnly = true;
           if (input.value.trim()) {
             const right = typedMatches(card.typed.accept, input.value);
-            suggestion = right ? 3 : 1;
-            back.append(el('p', `cr-verdict ${right ? 'cr-right' : 'cr-wrong'}`, right ? '✓ Matches' : '✗ Does not match — compare below'));
+            // The right meaning in another form is a different mistake from a wrong word: say which form was typed.
+            const rival = right ? null : (card.typed.rivals ?? []).find(other => typedMatches(other.accept, input.value));
+            suggestion = right ? 3 : rival ? 2 : 1;
+            back.append(el('p', `cr-verdict ${right ? 'cr-right' : rival ? 'cr-near' : 'cr-wrong'}`, right ? '✓ Matches'
+              : rival ? `≈ Right meaning, other form: you typed ${rival.form ? `the “${rival.form}” form` : 'another word with this meaning'}${card.front.form ? `. Asked for: ${card.front.form}` : ''}`
+              : '✗ Does not match — compare below'));
           }
         }
         back.append(el('hr', 'cr-card-rule'));

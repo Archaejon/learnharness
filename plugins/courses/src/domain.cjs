@@ -8,7 +8,7 @@ const SUBJECTS = ['language', 'text-study', 'maths-science', 'general'];
 const ITEM_KINDS = ['vocab', 'pattern', 'concept', 'fact', 'skill'];
 const OUTCOMES = ['secure', 'shaky', 'missed'];
 const RATINGS = { again: 1, hard: 2, good: 3, easy: 4 };
-const FIELD_KEYS = ['term', 'reading', 'meaning', 'literal', 'example', 'exampleReading', 'exampleMeaning', 'language', 'note'];
+const FIELD_KEYS = ['term', 'reading', 'meaning', 'literal', 'example', 'exampleReading', 'exampleMeaning', 'language', 'note', 'form'];
 
 const fail = (message) => { throw new Error(message); };
 const newId = (prefix) => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
@@ -270,7 +270,7 @@ function buildLessonBrief(state, lessonId, now) {
     due.length
       ? `### Review items due now (prompt ⇒ expected answer)\n${due.map((item, i) => itemLine(`R${i + 1}`, item, now)).join('\n')}`
       : '### Review items due now\nNone.',
-    ...(slipping.length ? [`### Words that are not sticking yet\nThe learner's own review ratings show these keep slipping. Do not quiz them separately: use them again inside this lesson's model sentences, build prompts and checks where they fit naturally.\n${slipping.map(i => `- ${i.fields.term}${i.fields.reading ? ` (${i.fields.reading})` : ''} — ${i.fields.meaning ?? i.prompt}`).join('\n')}`] : []),
+    ...(slipping.length ? [`### Words that are not sticking yet\nThe learner's own review ratings show these keep slipping. Do not quiz them separately: use them again inside this lesson's model sentences, build prompts and checks where they fit naturally.\n${slipping.map(i => `- ${i.fields.term}${i.fields.reading ? ` (${i.fields.reading})` : ''} — ${i.fields.meaning ?? i.prompt}${i.fields.form ? ` [${i.fields.form}]` : ''}`).join('\n')}`] : []),
   ];
   return { text: parts.join('\n\n'), reviews, targets };
 }

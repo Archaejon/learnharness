@@ -47,10 +47,31 @@ function chooseMode(item, modes, random = Math.random) {
   for (const mode of modes) { target -= weight(mode); if (target < 0) return mode; }
   return modes[modes.length - 1];
 }
+/** A word's meaning and its grammatical form (who, gender, number): "your (to a man)" → meaning "your", form "to a man".
+ * The form is what makes a prompt have one answer when several words share a meaning. */
+function formOf(item) {
+  const f = item.fields ?? {}, meaning = String(f.meaning ?? item.prompt ?? '');
+  if (f.form) return { meaning, form: f.form, own: true };
+  const match = /^(.*\S)\s*\(([^()]{1,60})\)$/.exec(meaning.trim());
+  return match ? { meaning: match[1], form: match[2], own: false } : { meaning, form: null, own: false };
+}
+/** Other words of the same course that carry the same meaning: the ones a bare prompt could also be asking for. */
+function rivals(state, item) {
+  if (item.kind !== 'vocab' || !item.fields?.term) return [];
+  const key = normalizeAnswer(formOf(item).meaning);
+  if (!key) return [];
+  return Object.values(state.items ?? {}).filter(other => other.id !== item.id && other.courseId === item.courseId && other.kind === 'vocab' && other.fields?.term
+    && !sameWord(other, item) && normalizeAnswer(formOf(other).meaning) === key);
+}
+/** True when nothing on the card tells this word apart from another with the same meaning. */
+function ambiguous(state, item) {
+  const form = normalizeAnswer(formOf(item).form);
+  return rivals(state, item).some(other => normalizeAnswer(formOf(other).form) === form);
+}
 function vocabBack(item) {
   const f = item.fields ?? {}, lines = [];
   lines.push(`**${f.term ?? item.answer}**${f.reading ? `  ·  *${f.reading}*` : ''}`);
-  lines.push(f.meaning ?? item.prompt);
+  lines.push(`${f.meaning ?? item.prompt}${f.form ? `  ·  *${f.form}*` : ''}`);
   if (f.literal) lines.push(`Literally: ${f.literal}`);
   if (f.example) lines.push(['> ' + f.example, f.exampleReading ? `> *${f.exampleReading}*` : null, f.exampleMeaning ? `> ${f.exampleMeaning}` : null].filter(Boolean).join('\n'));
   if (f.note) lines.push(f.note);
@@ -78,7 +99,15 @@ function buildCard(state, item, now, random) {
   const back = { text: vocabBack(item), audio, exampleAudio };
   if (mode === 'recognition') return { ...card, front: { text: f.term, large: true, language: f.language, instruction: 'What does this mean?' }, back };
   if (mode === 'listening') return { ...card, front: { audio, instruction: 'Listen. What does it mean?' }, back };
-  return { ...card, front: { text: f.meaning ?? item.prompt, instruction: 'Say or type it.' }, back, typed: { accept: [f.term, f.reading].filter(Boolean), language: f.language } };
+  // Producing the word needs a prompt with one answer: its form is shown with the meaning, and
+  // words that would otherwise fit as well are named so the learner knows which one is not meant.
+  const shape = formOf(item), others = rivals(state, item), same = normalizeAnswer(shape.form);
+  const alike = others.filter(other => normalizeAnswer(formOf(other).form) === same).slice(0, 4);
+  return {
+    ...card,
+    front: { text: shape.own ? shape.meaning : f.meaning ?? item.prompt, instruction: 'Say or type it.', ...(shape.own ? { form: shape.form } : {}), ...(alike.length ? { not: alike.map(other => ({ term: other.fields.term, reading: other.fields.reading ?? null })) } : {}) },
+    back, typed: { accept: [f.term, f.reading].filter(Boolean), language: f.language, rivals: others.slice(0, 12).map(other => ({ accept: [other.fields.term, other.fields.reading].filter(Boolean), term: other.fields.term, form: formOf(other).form })) },
+  };
 }
 
 function scopeItems(state, scope) {
@@ -163,6 +192,18 @@ function parseImport(text, language) {
   if (rows.length > 2000) fail('Import at most 2,000 entries at a time.');
   return { rows, problems };
 }
+/** Two entries are the same word when they are written alike and nothing else sets them apart:
+ * unpointed Arabic or Hebrew writes several forms the same way (inta / inti), and those are different words to learn. */
+function sameWord(a, b) {
+  if (duplicateKey(a) !== duplicateKey(b)) return false;
+  const ra = normalizeAnswer(a.fields?.reading), rb = normalizeAnswer(b.fields?.reading);
+  if (!ra || !rb || ra === rb) return true;
+  // Transliterations vary (keef / kīf), so a different reading alone is not a different word:
+  // the pointing, the meaning or the form has to differ as well.
+  const raw = (item) => String(item.fields?.term ?? item.answer ?? '').normalize('NFC').trim();
+  const fa = formOf(a), fb = formOf(b);
+  return raw(a) === raw(b) && normalizeAnswer(fa.meaning) === normalizeAnswer(fb.meaning) && normalizeAnswer(fa.form) === normalizeAnswer(fb.form);
+}
 function duplicateKey(item) { return normalizeAnswer(item.fields?.term ?? item.answer); }
 
-module.exports = { STAGES, KNOWN_AFTER_DAYS, stageOf, fromLesson, scopeItems, MODES, LEARN_AHEAD, AZURE_DEFAULT_VOICES, trainerSettings, canSpeak, voiceFor, modesFor, chooseMode, buildCard, queue, nextCard, rateCard, statistics, parseImport, duplicateKey, vocabBack, intervalText };
+module.exports = { sameWord, formOf, rivals, ambiguous, STAGES, KNOWN_AFTER_DAYS, stageOf, fromLesson, scopeItems, MODES, LEARN_AHEAD, AZURE_DEFAULT_VOICES, trainerSettings, canSpeak, voiceFor, modesFor, chooseMode, buildCard, queue, nextCard, rateCard, statistics, parseImport, duplicateKey, vocabBack, intervalText };

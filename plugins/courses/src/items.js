@@ -50,6 +50,7 @@ export function openItems({ ctx, kit, speech, course, signal, onChanged, review 
       const term = kit.field(vocab, 'Word or phrase (in its own script)', f.term ?? ''); term.dir = 'auto'; term.setAttribute('data-plugin-initial-focus', '');
       const reading = kit.field(vocab, 'Transliteration (optional)', f.reading ?? '');
       const meaning = kit.field(vocab, 'Meaning', f.meaning ?? (item?.kind === 'vocab' ? item.prompt : ''));
+      const form = kit.field(vocab, 'Form: who, gender, number (optional)', f.form ?? ''); form.placeholder = 'you, fem. sing.';
       const literal = kit.field(vocab, 'Literal, word for word (optional)', f.literal ?? '');
       const example = kit.field(vocab, 'Example sentence (optional)', f.example ?? ''); example.dir = 'auto';
       const exampleMeaning = kit.field(vocab, 'Example meaning (optional)', f.exampleMeaning ?? '');
@@ -61,7 +62,7 @@ export function openItems({ ctx, kit, speech, course, signal, onChanged, review 
       const sync = () => { const isVocab = chosen() === 'vocab'; vocab.hidden = !isVocab; generic.hidden = isVocab; };
       kind.addEventListener('change', sync); sync();
       return () => chosen() === 'vocab'
-        ? { kind: 'vocab', prompt: meaning.value, answer: term.value, fields: { term: term.value, reading: reading.value, meaning: meaning.value, literal: literal.value, example: example.value, exampleMeaning: exampleMeaning.value, language: lang.value, ...(f.exampleReading ? { exampleReading: f.exampleReading } : {}), ...(f.note ? { note: f.note } : {}) } }
+        ? { kind: 'vocab', prompt: meaning.value, answer: term.value, fields: { term: term.value, reading: reading.value, meaning: meaning.value, form: form.value, literal: literal.value, example: example.value, exampleMeaning: exampleMeaning.value, language: lang.value, ...(f.exampleReading ? { exampleReading: f.exampleReading } : {}), ...(f.note ? { note: f.note } : {}) } }
         : { kind: chosen(), prompt: prompt.value, answer: answer.value };
     }
     function editDialog(item) {
