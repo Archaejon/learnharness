@@ -42,7 +42,11 @@ const plain = parts => parts.map(part => part.text).join('');
 
 export function registerSentenceBlock(ctx, kit, speech) {
   if (typeof ctx.registerCodeBlock !== 'function') return () => {};
-  return ctx.registerCodeBlock({ language: 'sentence', mount(container, block) {
+  return ctx.registerCodeBlock({ language: 'sentence', mount: (container, block) => mountSentence(kit, speech, container, block) });
+}
+/** Draw one sentence. `block.only` shows a single side, for the front of a review card: 'target' or 'meaning'. */
+export function mountSentence(kit, speech, container, block) {
+    const only = block.only ?? null;
     const meta = block.meta || '';
     const language = /(?:^|\s)lang(?:uage)?=["']?([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)/.exec(meta)?.[1] ?? '';
     const build = /(?:^|\s)build(?:\s|$)/.test(meta);
@@ -78,7 +82,9 @@ export function registerSentenceBlock(ctx, kit, speech) {
         return row;
       };
       if (data.tags) { const tags = el('div', 'cr-sentence-tags'); for (const tag of data.tags.split(',').map(t => t.trim()).filter(Boolean)) tags.append(el('span', 'cr-sentence-tag', tag)); root.append(tags); }
+      if (only === 'target') { root.replaceChildren(); const front = line(target, 'cr-sentence-target', 'auto'); if (language) front.lang = language; root.append(front); return; }
       root.append(line(meaning, 'cr-sentence-meaning'));
+      if (only === 'meaning') return;
       const answer = el('div', 'cr-sentence-answer');
       const targetLine = line(target, 'cr-sentence-target', 'auto'); if (language) targetLine.lang = language;
       answer.append(targetLine);
@@ -109,5 +115,4 @@ export function registerSentenceBlock(ctx, kit, speech) {
     draw();
     const off = speech.subscribe(draw);
     return () => { off(); scope?.abort(); root.remove(); };
-  } });
 }

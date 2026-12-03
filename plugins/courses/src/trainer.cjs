@@ -96,8 +96,11 @@ function buildCard(state, item, now, random) {
     intervals: Object.fromEntries(Object.entries(preview).map(([rating, next]) => [rating, intervalText(next, now)])),
   };
   if (mode === 'recall') return { ...card, front: { text: item.prompt }, back: { text: item.answer, audio } };
+  // A whole sentence is drawn as its coloured blocks instead of plain text.
+  const drawn = item.sentence ? { meta: f.language ? `lang=${f.language}` : '', source: ['target', 'reading', 'meaning', 'literal', 'forms', 'tags'].filter(key => item.sentence[key]).map(key => `${key}: ${item.sentence[key]}`).join('\n') } : null;
+  if (drawn) card.sentence = drawn;
   const back = { text: vocabBack(item), audio, exampleAudio };
-  if (mode === 'recognition') return { ...card, front: { text: f.term, large: true, language: f.language, instruction: 'What does this mean?' }, back };
+  if (mode === 'recognition') return { ...card, front: { text: f.term, large: true, language: f.language, instruction: drawn ? 'What does this sentence mean?' : 'What does this mean?' }, back };
   if (mode === 'listening') return { ...card, front: { audio, instruction: 'Listen. What does it mean?' }, back };
   // Producing the word needs a prompt with one answer: its form is shown with the meaning, and
   // words that would otherwise fit as well are named so the learner knows which one is not meant.
@@ -105,7 +108,7 @@ function buildCard(state, item, now, random) {
   const alike = others.filter(other => normalizeAnswer(formOf(other).form) === same).slice(0, 4);
   return {
     ...card,
-    front: { text: shape.own ? shape.meaning : f.meaning ?? item.prompt, instruction: 'Say or type it.', ...(shape.own ? { form: shape.form } : {}), ...(alike.length ? { not: alike.map(other => ({ term: other.fields.term, reading: other.fields.reading ?? null })) } : {}) },
+    front: { text: shape.own ? shape.meaning : f.meaning ?? item.prompt, instruction: drawn ? 'Say the whole sentence, or type it.' : 'Say or type it.', ...(shape.own ? { form: shape.form } : {}), ...(alike.length ? { not: alike.map(other => ({ term: other.fields.term, reading: other.fields.reading ?? null })) } : {}) },
     back, typed: { accept: [f.term, f.reading].filter(Boolean), language: f.language, rivals: others.slice(0, 12).map(other => ({ accept: [other.fields.term, other.fields.reading].filter(Boolean), term: other.fields.term, form: formOf(other).form })) },
   };
 }

@@ -9,7 +9,8 @@ const scheduler = require('./scheduler.cjs');
 const trainer = require('./trainer.cjs');
 
 const DAY = 86400000;
-const MAX_PER_LESSON = 60;
+const MAX_PER_LESSON = 60, MAX_SENTENCES = 30;
+const COLLECT_VERSION = 2; // 2: whole sentences are collected as well
 const EDGE = /^[\s.,;:!?؟،«»"“”()…\-–—]+|[\s.,;:!?؟،«»"“”()…\-–—]+$/gu;
 const tidy = (value) => String(value ?? '').replace(EDGE, '').replace(/\s+/g, ' ').trim();
 const hasLetter = (value) => /\p{L}/u.test(value);
@@ -24,12 +25,31 @@ const plain = (line) => String(line ?? '').replace(/\[([^\]]+)\]\d{1,2}/g, '$1')
 
 /** The words of one `sentence` fence: each numbered block that has both a target and a meaning. */
 function fenceWords(meta, source) {
+  const data = fenceData(source);
+  if (!data.target || !data.meaning) return [];
+  return blockWords(meta, data);
+}
+function fenceData(source) {
   const data = {};
   for (const raw of String(source).split(/\r?\n/)) {
-    const match = /^\s*(target|reading|meaning|forms)\s*:\s*(.*\S)\s*$/i.exec(raw);
-    if (match) data[match[1].toLowerCase()] = match[2];
+    const match = /^\s*(target|reading|meaning|forms|literal|tags)\s*:\s*(.*\S)\s*$/i.exec(raw);
+    if (match) data[match[1].toLowerCase()] = match[2].slice(0, 600);
   }
-  if (!data.target || !data.meaning) return [];
+  return data;
+}
+/** A whole model sentence as one review entry: asked as a sentence, answered as a sentence. */
+function fenceSentence(meta, source) {
+  const data = fenceData(source);
+  if (!data.target || !data.meaning || blocks(data.target).size < 2) return null;
+  const language = /(?:^|\s)lang(?:uage)?=["']?([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)/.exec(meta ?? '')?.[1];
+  const term = plain(data.target), meaning = plain(data.meaning);
+  if (!hasLetter(term) || !hasLetter(meaning)) return null;
+  return {
+    fields: { term, meaning, ...(data.reading ? { reading: plain(data.reading) } : {}), ...(data.literal ? { literal: data.literal } : {}), ...(data.tags ? { form: data.tags.slice(0, 80) } : {}), ...(language ? { language } : {}) },
+    sentence: Object.fromEntries(['target', 'reading', 'meaning', 'literal', 'forms', 'tags'].filter(key => data[key]).map(key => [key, data[key]])),
+  };
+}
+function blockWords(meta, data) {
   const language = /(?:^|\s)lang(?:uage)?=["']?([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)/.exec(meta ?? '')?.[1];
   const target = blocks(data.target), meaning = blocks(data.meaning), reading = blocks(data.reading);
   // forms: 2 = you, masc. sing.; 4 = plural
@@ -60,6 +80,19 @@ function assistantStrings(record) {
   for (const m of record?.messages ?? []) if (m?.role === 'assistant') walk(m.content, 0);
   return out;
 }
+/** Whole sentences shown in a session, model sentences and build prompts alike, in order. */
+function sentencesInRecord(record) {
+  const found = [];
+  for (const text of assistantStrings(record)) {
+    const fence = /```sentence([^\n]*)\n([\s\S]*?)```/g;
+    let match;
+    while ((match = fence.exec(text))) {
+      const entry = fenceSentence(match[1], match[2]);
+      if (entry && !found.some(other => trainer.sameWord(other, entry))) found.push(entry);
+    }
+  }
+  return found;
+}
 /** Words taught in a session, in the order they first appeared. */
 function wordsInRecord(record) {
   const words = [];
@@ -79,11 +112,15 @@ const TAG_BATCH = 120;
 const tagInstructions = `You label vocabulary words with their grammatical form, so that a flashcard showing only the meaning has exactly one right answer. Many languages have several words for one English gloss ("you", "did you cook", "your", "this") that differ by person, gender or number; without a label the learner cannot know which one is asked for.
 
 You get a numbered list of words from one course: the word, its transliteration, its meaning, and usually the sentence it was taught in. For each, return \`form\`: a short English label of what the meaning alone does not show.
-- Verbs, pronouns, possessives, adjectives, demonstratives and anything else that inflects: person, gender and number as far as the form marks them, e.g. "you, masc. sing.", "you, fem. sing.", "you, plural", "she", "we", "fem. sing.", "plural". Use the example sentence to decide which form this is.
-- Nouns in a language with grammatical gender: the gender ("masc.", "fem."), plus "plural" or "dual" when it is not singular.
+Say it the way a learner thinks of it, with these phrases:
+- "speaking to a man" / "speaking to a woman" / "speaking to a group": second-person verbs, pronouns, possessives and endings ("you", "your", "did you cook").
+- "said by a man" / "said by a woman": forms that change with the speaker's gender ("I live", "I am tired" where the participle or adjective agrees).
+- "about a man" / "about a woman" / "about a group": third-person forms and words for people ("she cooked", "friend", "American", "tired").
+- "masc." / "fem." / "plural" / "dual": the grammatical gender or number of a thing, and of a noun in a language with grammatical gender.
+Combine with commas when more than one applies ("said by a woman, speaking to a man"). Use the example sentence to decide which form this is.
 - Add register only when it distinguishes the word: "formal", "informal".
 - Return an empty string when the word does not inflect for any of this, or the meaning already says it all (particles, numbers, greetings, whole phrases, "he", "I").
-- Do not repeat the meaning, do not explain. At most 40 characters. Use the abbreviations masc., fem., sing.
+- Do not repeat the meaning, do not explain. At most 60 characters.
 Return one entry for every number you were given.`;
 const tagSchema = { type: 'object', additionalProperties: false, required: ['forms'], properties: { forms: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'form'], properties: { n: { type: 'integer' }, form: { type: 'string' } } } } } };
 
@@ -99,7 +136,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
     if (!session) return 0;
     const own = Object.values(state.items).filter(i => i.courseId === c.id);
     const known = own.filter(i => i.kind === 'vocab');
-    let room = MAX_PER_LESSON - own.filter(i => i.lessonId === lesson.id && i.source === 'lesson').length, added = 0;
+    let room = MAX_PER_LESSON - own.filter(i => i.lessonId === lesson.id && i.source === 'lesson' && !i.sentence).length, added = 0;
     for (const word of wordsInRecord(session)) {
       if (room <= 0) break;
       if (known.some(other => trainer.sameWord(other, { fields: word }))) continue;
@@ -109,7 +146,18 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
       item.source = 'lesson';
       state.items[item.id] = item; known.push(item); added++; room--;
     }
-    lesson.words = { at: now, messages: session.messages?.length ?? 0, final: lesson.status === 'done' };
+    // Whole sentences are reviewed too: the meaning is shown and the sentence is produced, or the other way round.
+    let space = MAX_SENTENCES - own.filter(i => i.lessonId === lesson.id && i.source === 'lesson' && i.sentence).length;
+    for (const entry of sentencesInRecord(session)) {
+      if (space <= 0) break;
+      if (known.some(other => trainer.sameWord(other, entry))) continue;
+      let item;
+      try { item = domain.newItem({ courseId: c.id, unitId: unit.id, lessonId: lesson.id, language: c.language }, { kind: 'vocab', prompt: entry.fields.meaning, answer: entry.fields.term, fields: entry.fields }, 'Sentence', now + added); }
+      catch { continue; }
+      item.source = 'lesson'; item.sentence = entry.sentence;
+      state.items[item.id] = item; known.push(item); added++; space--;
+    }
+    lesson.words = { at: now, messages: session.messages?.length ?? 0, final: lesson.status === 'done', v: COLLECT_VERSION };
     return added;
   }
   /** The teacher's own item for a word replaces the collected one and keeps any practice already done on it. */
@@ -129,9 +177,10 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
     const s = store.get(), c = domain.course(s, scope.courseId), pending = [];
     for (const { unit } of domain.units(c)) for (const lesson of unit.lessons) {
       if ((scope.lessonId && lesson.id !== scope.lessonId) || (scope.unitId && unit.id !== scope.unitId)) continue;
-      if (!lesson.session?.chatId || lesson.words?.final) continue;
+      const current = lesson.words?.v === COLLECT_VERSION;
+      if (!lesson.session?.chatId || (lesson.words?.final && current)) continue;
       const session = record(lesson.session.chatId);
-      if (!session || (lesson.words && lesson.words.messages === (session.messages?.length ?? 0) && lesson.status !== 'done')) continue;
+      if (!session || (current && lesson.words.messages === (session.messages?.length ?? 0) && lesson.status !== 'done')) continue;
       pending.push(lesson.id);
     }
     if (pending.length) change(state => { const now = Date.now(); for (const id of pending) collect(state, id, now); });
@@ -140,7 +189,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
   function describe(state, item, now) {
     const f = item.fields ?? {}, schedule = item.schedule, strength = scheduler.retrievability(schedule, now);
     return {
-      id: item.id, kind: item.kind, lessonId: item.lessonId ?? null, unitId: item.unitId ?? null, source: item.source ?? null, suspended: !!item.suspended,
+      id: item.id, kind: item.kind, sentence: !!item.sentence, lessonId: item.lessonId ?? null, unitId: item.unitId ?? null, source: item.source ?? null, suspended: !!item.suspended,
       term: f.term ?? null, reading: f.reading ?? null, meaning: f.meaning ?? null, language: f.language ?? null,
       form: trainer.formOf(item).form, ambiguous: trainer.ambiguous(state, item),
       example: f.example ?? null, exampleMeaning: f.exampleMeaning ?? null, prompt: item.prompt, answer: item.answer,
@@ -203,7 +252,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
   });
 
   // ── grammar tags for words that were collected without one ────────────────
-  const untagged = (state, courseId) => Object.values(state.items).filter(i => i.courseId === courseId && i.kind === 'vocab' && i.fields?.term && !i.fields.form && !i.formChecked);
+  const untagged = (state, courseId) => Object.values(state.items).filter(i => i.courseId === courseId && i.kind === 'vocab' && i.fields?.term && !i.fields.form && !i.formChecked && !i.sentence);
   function settleTags(courseId, requestId, task) {
     try {
       change(state => {
@@ -212,7 +261,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
         if (task.status !== 'succeeded') { c.tagging = { status: 'failed', error: `Adding grammar tags ${task.status === 'cancelled' ? 'was cancelled' : `failed (${task.error?.message || task.error?.code || task.status})`}.` }; return; }
         for (const entry of task.result?.forms ?? []) {
           const item = state.items[job.ids[entry.n - 1]]; if (!item || item.kind !== 'vocab' || !item.fields) continue;
-          const form = String(entry.form ?? '').replace(/^\(|\)$/g, '').trim().slice(0, 60);
+          const form = String(entry.form ?? '').replace(/^\(|\)$/g, '').trim().slice(0, 80);
           if (form && !item.fields.form) item.fields.form = form;
           item.formChecked = true;
         }
@@ -269,4 +318,4 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
   return { collect, absorb, refresh, describe, summary, scopeFor };
 }
 
-module.exports = { createWords, wordsInRecord, fenceWords };
+module.exports = { createWords, wordsInRecord, sentencesInRecord, fenceWords, fenceSentence };

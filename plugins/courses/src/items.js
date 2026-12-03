@@ -50,7 +50,7 @@ export function openItems({ ctx, kit, speech, course, signal, onChanged, review 
       const term = kit.field(vocab, 'Word or phrase (in its own script)', f.term ?? ''); term.dir = 'auto'; term.setAttribute('data-plugin-initial-focus', '');
       const reading = kit.field(vocab, 'Transliteration (optional)', f.reading ?? '');
       const meaning = kit.field(vocab, 'Meaning', f.meaning ?? (item?.kind === 'vocab' ? item.prompt : ''));
-      const form = kit.field(vocab, 'Form: who, gender, number (optional)', f.form ?? ''); form.placeholder = 'you, fem. sing.';
+      const form = kit.field(vocab, 'Form: who, gender, number (optional)', f.form ?? ''); form.placeholder = 'speaking to a woman';
       const literal = kit.field(vocab, 'Literal, word for word (optional)', f.literal ?? '');
       const example = kit.field(vocab, 'Example sentence (optional)', f.example ?? ''); example.dir = 'auto';
       const exampleMeaning = kit.field(vocab, 'Example meaning (optional)', f.exampleMeaning ?? '');

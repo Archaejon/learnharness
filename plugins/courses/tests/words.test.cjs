@@ -64,9 +64,9 @@ test('a lesson collects its words, the teacher\'s own item wins, and practice gi
   host.records.chat_w1 = lessonRecord('chat_w1', [HOW]);
   // Mid-lesson: the Words button shows what the lesson has taught so far.
   let book = await host.call('words', { chatId: 'chat_w1' });
-  assert.deepEqual(book.words.map(w => [w.term, w.stage, w.source]), [['كيف', 'new', 'lesson'], ['حضرتك', 'new', 'lesson']]);
-  assert.deepEqual(book.summary.stages, { new: 2, learning: 0, familiar: 0, known: 0 }); assert.equal(book.summary.fresh, 2);
-  assert.equal((await host.call('words', { chatId: 'chat_w1' })).words.length, 2, 'reading the same transcript again adds nothing');
+  assert.deepEqual(book.words.map(w => [w.term, w.stage, w.source, w.sentence]), [['كيف', 'new', 'lesson', false], ['حضرتك', 'new', 'lesson', false], ['كيف حضرتك؟', 'new', 'lesson', true]], 'the words, then the whole sentence');
+  assert.deepEqual(book.summary.stages, { new: 3, learning: 0, familiar: 0, known: 0 }); assert.equal(book.summary.fresh, 3);
+  assert.equal((await host.call('words', { chatId: 'chat_w1' })).words.length, 3, 'reading the same transcript again adds nothing');
   await assert.rejects(host.call('words', { chatId: 'chat_other' }), /not a course lesson/);
   // One of them is practised before the lesson ends.
   const how = book.words[0];
@@ -82,28 +82,29 @@ test('a lesson collects its words, the teacher\'s own item wins, and practice gi
   assert.match(done.content[0].text, /3 words from this lesson's sentence blocks are in the learner's review list/);
   assert.match(done.content[0].text, /```words fence/);
   book = await host.call('words', { lessonId: lesson.id });
-  assert.deepEqual(book.words.map(w => w.term).sort(), ['بيتي', 'حضرتك', 'كبير', 'كيف'].sort());
+  assert.deepEqual(book.words.filter(w => !w.sentence).map(w => w.term).sort(), ['بيتي', 'حضرتك', 'كبير', 'كيف'].sort());
+  assert.deepEqual(book.words.filter(w => w.sentence).map(w => w.term), ['كيف حضرتك؟', 'بيتي كبير.', 'كيف بيتي؟'], 'model sentences and build prompts are reviewed as sentences');
   const kept = book.words.find(w => w.term === 'كيف');
   assert.equal(kept.source, null, 'the teacher\'s item replaced the collected one'); assert.equal(kept.reading, 'kīf');
   assert.equal(kept.stage, 'familiar', 'being taught and checked counts as its first review');
   let view = await host.call('get-state');
-  assert.equal(view.courses[0].modules[0].units[0].lessons[0].words, 4);
-  assert.deepEqual(view.courses[0].review.stages, { new: 3, learning: 0, familiar: 1, known: 0 });
+  assert.equal(view.courses[0].modules[0].units[0].lessons[0].words, 7);
+  assert.deepEqual(view.courses[0].review.stages, { new: 6, learning: 0, familiar: 1, known: 0 });
   // Taught words are not held back by the daily limit on new items.
   await host.call('save-settings', { newPerDay: 0 });
   state = await host.call('next-card', { lessonId: lesson.id });
-  assert.equal(state.counts.new, 3); assert.equal(state.card.isNew, true);
+  assert.equal(state.counts.new, 6); assert.equal(state.card.isNew, true);
   // Forget one twice, learn the others: the schedule and the next lesson both hear about it.
   const hard = book.words.find(w => w.term === 'كبير');
   await host.call('rate-card', { itemId: hard.id, mode: 'recognition', rating: 1, requestId: 'w2', lessonId: lesson.id });
   for (const [i, w] of book.words.filter(x => x.stage === 'new' && x.id !== hard.id).entries()) await host.call('rate-card', { itemId: w.id, mode: 'production', rating: 4, requestId: `w3${i}`, lessonId: lesson.id });
   book = await host.call('words', { courseId: course.id });
-  assert.equal(book.summary.reviewedToday, 4); assert.equal(book.summary.forgottenToday, 1);
+  assert.equal(book.summary.reviewedToday, 7); assert.equal(book.summary.forgottenToday, 1);
   assert.equal(book.words.find(w => w.id === hard.id).stage, 'learning');
-  assert.equal(book.summary.forecast.length, 7); assert.equal(book.summary.forecast.reduce((n, f) => n + f.count, 0) <= 4, true);
+  assert.equal(book.summary.forecast.length, 7); assert.equal(book.summary.forecast.reduce((n, f) => n + f.count, 0) <= 7, true);
   assert.ok(book.lessons[lesson.id].title);
   const cards = await host.call('practice-cards', { lessonId: lesson.id });
-  assert.equal(cards.cards.length, 4, 'going through all once covers the whole lesson');
+  assert.equal(cards.cards.length, 7, 'going through all once covers the whole lesson');
   time.advance(60 * 60000);
   await host.call('save-settings', { warmupItems: 0 }); // otherwise the warm-up asks it directly
   await startLesson(host, unit.lessons[1].id, 'chat_w2');
@@ -138,4 +139,19 @@ test('a form label makes a shared meaning answerable', () => {
   assert.equal(trainer.ambiguous(state, state.items.c), true);
   assert.equal(trainer.ambiguous(state, state.items.a), false);
   assert.deepEqual(trainer.formOf(state.items.e), { meaning: 'your book', form: 'to a man', own: false });
+});
+
+test('a sentence card is drawn from its blocks and carries who is addressed', () => {
+  const { fenceSentence } = require('../src/words.cjs');
+  const trainer = require('../src/trainer.cjs');
+  const scheduler = require('../src/scheduler.cjs');
+  const entry = fenceSentence('lang=ar-SY', 'target: [بيتكن]1 [مريح]2.\nreading: [bētkon]1 [mrīḥ]2.\nmeaning: [Your house]1 is [comfortable]2.\ntags: speaking to a group');
+  assert.deepEqual(entry.fields, { term: 'بيتكن مريح.', meaning: 'Your house is comfortable.', reading: 'bētkon mrīḥ.', form: 'speaking to a group', language: 'ar-SY' });
+  assert.equal(fenceSentence('', 'target: [شكراً]1!\nmeaning: [Thank you]1!'), null, 'a one-block sentence is already a word');
+  const item = { id: 's', courseId: 'c', kind: 'vocab', prompt: entry.fields.meaning, answer: entry.fields.term, fields: entry.fields, sentence: entry.sentence, schedule: scheduler.createSchedule(0), createdAt: 0 };
+  let card; do card = trainer.buildCard({ settings: { tts: {} }, items: { s: item } }, item, 0, Math.random); while (card.mode !== 'production');
+  assert.equal(card.front.form, 'speaking to a group');
+  assert.match(card.sentence.source, /^target: \[بيتكن\]1 \[مريح\]2\./);
+  assert.match(card.sentence.source, /tags: speaking to a group/);
+  assert.equal(card.sentence.meta, 'lang=ar-SY');
 });

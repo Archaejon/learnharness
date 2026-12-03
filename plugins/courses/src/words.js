@@ -2,9 +2,10 @@
 // is known (stage, memory strength, when it comes back), and a way to practise
 // them. Also the ```words``` fence a lesson ends with.
 import { el, icons, lifetime, message, whenText, STAGE_LABEL, STAGE_HINT } from './ui.js';
+import { formChips } from './trainer.js';
 
 const STAGES = ['new', 'learning', 'familiar', 'known'];
-const FILTERS = [['all', 'All'], ['now', 'To practise now'], ['new', 'New'], ['learning', 'Learning'], ['familiar', 'Familiar'], ['known', 'Known']];
+const FILTERS = [['all', 'All'], ['words', 'Words'], ['sentences', 'Sentences'], ['now', 'To practise now'], ['new', 'New'], ['learning', 'Learning'], ['familiar', 'Familiar'], ['known', 'Known']];
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const dayName = (at, index) => (index === 0 ? 'Today' : index === 1 ? 'Tomorrow' : new Date(at).toLocaleDateString(undefined, { weekday: 'short' }));
 
@@ -87,14 +88,14 @@ export function openWords({ ctx, kit, speech, scope, title, signal, onChanged, t
         else {
           if (forms.error) note.append(el('p', 'cr-error', forms.error));
           if (forms.untagged) {
-            note.append(el('p', 'cr-muted', `${plural(forms.untagged, 'word')} ${forms.untagged === 1 ? 'has' : 'have'} no grammar tag yet. A tag says which form a word is (for example “you, fem. sing.”) and is shown with the meaning when you are asked to produce it, so each prompt has one answer.`));
+            note.append(el('p', 'cr-muted', `${plural(forms.untagged, 'word')} ${forms.untagged === 1 ? 'has' : 'have'} no grammar tag yet. A tag says which form a word is (for example “speaking to a woman” or “about a man”) and is shown with the meaning when you are asked to produce it, so each prompt has one answer.`));
             const row = el('div', 'cr-actions'); note.append(row);
             kit.button(row, 'Add grammar tags', () => { ctx.call('tag-words', { courseId: data.scope.courseId }).then(load).catch(showError); }, ps, { title: 'Uses one call to your planning model' });
           }
         }
       }
       const chips = el('div', 'cr-tabs cr-vw-filters'); body.append(chips);
-      const matches = (word, key) => key === 'all' || (key === 'now' ? word.isDue || (word.stage === 'new' && !word.suspended) : word.stage === key);
+      const matches = (word, key) => key === 'all' || (key === 'words' ? !word.sentence : key === 'sentences' ? word.sentence : key === 'now' ? word.isDue || (word.stage === 'new' && !word.suspended) : word.stage === key);
       for (const [key, label] of FILTERS) {
         const count = words.filter(w => matches(w, key)).length;
         if (key !== 'all' && !count) continue;
@@ -111,14 +112,14 @@ export function openWords({ ctx, kit, speech, scope, title, signal, onChanged, t
           const from = word.lessonId ? data.lessons[word.lessonId] : null;
           list.append(el('h3', 'cr-vw-group', from ? `${from.unitTitle} · ${from.title}` : 'Added by hand or imported'));
         }
-        const row = el('div', `cr-vw${word.suspended ? ' cr-vw-off' : ''}`); list.append(row);
+        const row = el('div', `cr-vw${word.suspended ? ' cr-vw-off' : ''}${word.sentence ? ' cr-vw-sentence' : ''}`); list.append(row);
         const play = el('span', 'cr-vw-play'); row.append(play);
         if (word.term && speech.enabled()) speech.playButton(play, kit, () => ({ text: word.term, language: word.language ?? data.language }), ps);
         const main = el('div', 'cr-vw-main'); row.append(main);
         if (word.term) {
           const term = el('span', 'cr-vw-term', word.term); term.dir = 'auto'; if (word.language) term.lang = word.language;
           const gloss = el('span', 'cr-muted', [word.reading, word.meaning ?? word.prompt].filter(Boolean).join(' · '));
-          if (word.form && !(word.meaning ?? '').includes(`(${word.form})`)) gloss.append(' ', el('span', 'cr-card-form-chip cr-vw-form', word.form));
+          if (word.form && !(word.meaning ?? '').includes(`(${word.form})`)) { gloss.append(' '); formChips(gloss, word.form, 'cr-card-form-chip cr-vw-form'); }
           else if (word.ambiguous) { const warn = el('span', 'cr-vw-ambiguous', 'same meaning as another word'); warn.title = 'Another of your words has this meaning and nothing tells them apart. Add a form (who, gender, number) with “Add grammar tags”, or edit the item.'; gloss.append(' ', warn); }
           main.append(term, gloss);
           if (word.example) { const example = el('span', 'cr-muted cr-vw-example', word.example); example.dir = 'auto'; example.title = word.exampleMeaning ?? ''; main.append(example); }

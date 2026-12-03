@@ -250,7 +250,7 @@ function buildLessonBrief(state, lessonId, now) {
   // Vocabulary the review schedule shows is not sticking: the teacher works it back into this lesson's sentences.
   const asked = new Set(due.map(i => i.id));
   const slipping = courseItems(state, c.id)
-    .filter(i => i.kind === 'vocab' && i.fields?.term && !asked.has(i.id) && i.lessonId !== lesson.id && i.schedule.state !== 0 && (i.schedule.lapses > 0 || (i.latestRating !== null && i.latestRating <= 2)))
+    .filter(i => i.kind === 'vocab' && i.fields?.term && !i.sentence && !asked.has(i.id) && i.lessonId !== lesson.id && i.schedule.state !== 0 && (i.schedule.lapses > 0 || (i.latestRating !== null && i.latestRating <= 2)))
     .sort((a, b) => (a.latestRating ?? 3) - (b.latestRating ?? 3) || b.schedule.lapses - a.schedule.lapses || a.schedule.due - b.schedule.due).slice(0, 8);
   const parts = [
     `## Course: ${c.title}`,

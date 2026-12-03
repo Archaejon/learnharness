@@ -1,6 +1,12 @@
 // The review trainer: one card at a time, reveal, self-rate. Local; no model calls.
 import { el, lifetime, message, uuid, whenText, STAGE_LABEL } from './ui.js';
 import answerRules from './answers.cjs';
+import { mountSentence } from './sentence.js';
+
+/** "speaking to a man, said by a woman" as one chip per part. */
+export function formChips(parent, form, className = 'cr-card-form-chip') {
+  for (const part of String(form ?? '').split(/[,;]/).map(p => p.trim()).filter(Boolean)) parent.append(el('span', className, part), ' ');
+}
 
 const { typedMatches } = answerRules;
 const RATINGS = [[1, 'Again', 'var(--cr-red)'], [2, 'Hard', 'var(--cr-amber)'], [3, 'Good', 'var(--cr-green)'], [4, 'Easy', 'var(--cr-blue)']];
@@ -41,12 +47,14 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, prac
       if (card.front.instruction) front.append(el('p', 'cr-muted cr-card-instruction', card.front.instruction));
       let frontAudio = null;
       if (card.front.audio) frontAudio = speech.playButton(front, kit, () => card.front.audio, ps, { label: 'Play', showLabel: true });
-      if (card.front.text) {
+      const draw = (parent, only) => mountSentence(kit, speech, parent, { meta: card.sentence.meta, source: card.sentence.source, signal: ps, only });
+      if (card.sentence && card.front.text) { const holder = el('div', 'cr-card-sentence'); front.append(holder); draw(holder, card.front.large ? 'target' : 'meaning'); }
+      else if (card.front.text) {
         if (card.front.large) { const big = el('div', 'cr-card-term', card.front.text); big.dir = 'auto'; if (card.front.language) big.lang = card.front.language; front.append(big); }
         else kit.markdown(front, card.front.text, ps, 'cr-markdown cr-card-prompt');
       }
       // Which form is asked for, so the prompt has one answer.
-      if (card.front.form) { const form = el('p', 'cr-card-form'); form.append(el('span', 'cr-card-form-chip', card.front.form)); front.append(form); }
+      if (card.front.form && !card.sentence) { const form = el('p', 'cr-card-form'); formChips(form, card.front.form); front.append(form); }
       if (card.front.not?.length) {
         const not = el('p', 'cr-muted cr-card-not', 'Several of your words mean this. Not asked for here: ');
         card.front.not.forEach((other, index) => { const term = el('span', 'cr-card-not-term', other.term); term.dir = 'auto'; if (other.reading) term.title = other.reading; not.append(...(index ? [', '] : []), term, ...(other.reading ? [` (${other.reading})`] : [])); });
@@ -86,7 +94,8 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, prac
         const answerRow = el('div', 'cr-card-answer'); back.append(answerRow);
         let backAudio = null;
         if (card.back.audio) backAudio = speech.playButton(answerRow, kit, () => card.back.audio, ps);
-        kit.markdown(answerRow, card.back.text, ps, 'cr-markdown cr-card-answer-text');
+        if (card.sentence) { const holder = el('div', 'cr-card-sentence'); answerRow.append(holder); draw(holder, null); }
+        else kit.markdown(answerRow, card.back.text, ps, 'cr-markdown cr-card-answer-text');
         if (card.back.exampleAudio) { const row = el('div', 'cr-card-example-audio'); back.append(row); speech.playButton(row, kit, () => card.back.exampleAudio, ps, { label: 'Play example', showLabel: true }); }
         if (backAudio && card.mode !== 'listening' && settings?.tts?.autoplay !== false) void backAudio.play();
         if (practice) {

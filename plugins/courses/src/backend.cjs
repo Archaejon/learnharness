@@ -360,7 +360,7 @@ function activate(ctx) {
             const result = change(s => {
               const r = domain.applyLessonComplete(s, linked(s, chatId), input, Date.now(), chatId);
               // Words the lesson's sentences taught join its review items without being listed by the teacher.
-              if (wordBook) { wordBook.absorb(s, r.items); wordBook.collect(s, r.lesson.id, Date.now()); r.lesson.outcome.words = Object.values(s.items).filter(i => i.lessonId === r.lesson.id && i.source === 'lesson').length; }
+              if (wordBook) { wordBook.absorb(s, r.items); wordBook.collect(s, r.lesson.id, Date.now()); r.lesson.outcome.words = Object.values(s.items).filter(i => !i.sentence && i.lessonId === r.lesson.id && i.source === 'lesson').length; }
               return { courseId: r.course.id, unitId: r.unit.id, items: r.items.length, words: r.lesson.outcome.words ?? 0, repair: r.repair?.title ?? null, unitLessonsDone: r.unitLessonsDone, quizStatus: r.unit.quiz.status };
             });
             if (result.unitLessonsDone) { if (result.quizStatus === 'none' || result.quizStatus === 'failed') autoStart('quiz', result.unitId); autoPlanNext(result.courseId); }

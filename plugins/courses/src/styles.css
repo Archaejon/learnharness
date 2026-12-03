@@ -371,3 +371,9 @@
 .cr-vw-tagging p { margin: 0 0 8px; }
 .cr-sentence .cr-block-tagged { display: inline-flex; flex-direction: column; align-items: center; vertical-align: top; }
 .cr-block-form { font-size: 0.6em; line-height: 1.2; opacity: 0.85; font-weight: 400; white-space: nowrap; }
+
+.cr-card-sentence { text-align: center; }
+.cr-card-sentence .cr-sentence { display: inline-block; text-align: center; border: 0; background: none; padding: 0; margin: 0; }
+.cr-vw-sentence .cr-vw-term { font-size: 1rem; font-weight: 500; }
+.cr-card-sentence .cr-sentence-tags { justify-content: center; margin-bottom: 6px; }
+.cr-card-sentence .cr-sentence-tag { font-size: 0.85rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; color: var(--cr-blue); background: color-mix(in srgb, var(--cr-blue) 14%, transparent); border: 1px solid color-mix(in srgb, var(--cr-blue) 45%, transparent); }

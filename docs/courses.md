@@ -121,6 +121,8 @@ Several words can share one meaning in the learner's language ("you", "did you c
 - If two words share a meaning and no label tells them apart, the produce card names the one that is not asked for.
 - A typed answer that is another word with the same meaning is reported as "right meaning, other form", and Hard is suggested instead of Again.
 - Words collected before labels existed get them from **Add grammar tags** on the Words page: one call to the planning model (`tag-words-v1`) labels up to 120 words and marks each as checked. The label can also be edited by hand under Edit items.
+- The labels follow Mango Languages' Levantine Arabic cards, which tag a card "Speaker: male", "Speaking to: group" or "About a female": plain phrases ("said by a woman", "speaking to a man", "about a group"), with "masc." / "fem." / "plural" kept for the grammar of things. Several labels are separated by commas and shown as separate chips.
+- Whole sentences are reviewed too. Every `sentence` fence with two or more blocks, build prompts included, becomes an item (`item.sentence` holds its lines; up to 30 per lesson). Its card shows the meaning with the sentence's `tags` and asks for the sentence, or shows the sentence and asks for the meaning; the answer is drawn as the coloured blocks. Lessons collected before this are read again once (`lesson.words.v`).
 - Unpointed scripts write some forms alike (inta / inti). Two entries with the same spelling are separate words when their readings differ and their pointing, meaning or form differs too.
 
 ## Speech
