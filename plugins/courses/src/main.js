@@ -1,6 +1,7 @@
 import { el, lifetime, message, icons, percent, createKit } from './ui.js';
 import { openQuiz } from './quiz.js';
 import { openTrainer } from './trainer.js';
+import { openWords, registerWordsBlock, stageBar } from './words.js';
 import { openItems } from './items.js';
 import { openUnitReview } from './unit-review.js';
 import { openInput } from './reader.js';
@@ -56,6 +57,10 @@ export function activate(ctx) {
     if (snapshot) fn(snapshot); void refresh();
   };
   async function mutate(operation, input) { publish(await ctx.call(operation, input)); }
+
+  // ── words: practise a lesson's, a unit's or a course's items; see how well they are known ──
+  const trainWords = (within, title, practice = false, after) => openTrainer({ ctx, kit, speech, ...within, practice, title, signal: ctx.signal, getSettings: () => snapshot?.settings, onChanged: () => { void refresh(); after?.(); } });
+  const showWords = (scope, title, browse) => openWords({ ctx, kit, speech, scope, title, signal: ctx.signal, train: trainWords, browse, onChanged: () => { void refresh(); } });
 
   // ── starting native sessions ──────────────────────────────────────────────
   /** Create the session, link it to its course record, then open it. */
@@ -249,7 +254,15 @@ export function activate(ctx) {
       }
       panel.append(targets);
       if (lesson.outcome?.summary) panel.append(el('p', 'cr-muted', `Outcome: ${lesson.outcome.summary}`));
-      if (lesson.outcome?.itemIds?.length) panel.append(el('p', 'cr-muted', `${lesson.outcome.itemIds.length} review item${lesson.outcome.itemIds.length === 1 ? '' : 's'} added from this lesson.`));
+      if (lesson.words) {
+        const row = el('div', 'cr-next'); panel.append(row);
+        row.append(el('span', 'cr-muted', `${lesson.words} item${lesson.words === 1 ? '' : 's'} to review from this lesson.`));
+        kit.button(row, 'Words', () => showWords({ lessonId: lesson.id }, lesson.title), rs);
+        kit.button(row, 'Practise', () => trainWords({ lessonId: lesson.id }, lesson.title), rs, { variant: 'ghost' });
+      } else if (lesson.chatId && (course.subject === 'language' || course.subject === 'text-study')) {
+        const row = el('div', 'cr-next'); panel.append(row);
+        kit.button(row, 'Collect words from this lesson', () => showWords({ lessonId: lesson.id }, lesson.title), rs, { variant: 'ghost' });
+      }
       if (lesson.chatMissing) panel.append(el('p', 'cr-muted', 'The session for this lesson was deleted.'));
     }
 
@@ -359,7 +372,8 @@ export function activate(ctx) {
       daily.append(el('span', 'cr-daily-count', String(r.due)), el('span', 'cr-muted', r.total ? `of ${r.total} items due for review` : 'review items so far'));
       const row = el('div', 'cr-rail-actions'); rail.append(row);
       if (r.due || r.fresh) kit.button(row, 'Start review', () => review(course), rs);
-      if (r.total) kit.button(row, 'All items', () => browse(course), rs, { variant: 'ghost' });
+      if (r.total) kit.button(row, 'Words', () => showWords({ courseId: course.id }, course.title, () => browse(course)), rs, { variant: 'ghost' });
+      if (r.total) stageBar(rail, r.stages);
       if (course.language || course.subject === 'language' || course.subject === 'text-study') {
         const i = course.input ?? { readings: 0, finished: 0, seconds: 0 };
         const reading = el('div', 'cr-rail-actions'); rail.append(reading);
@@ -588,6 +602,15 @@ export function activate(ctx) {
   registrations.push(ctx.registerSettings(mountSettings));
   registrations.push(registerSayBlock(ctx, kit, speech));
   registrations.push(registerSentenceBlock(ctx, kit, speech));
+  registrations.push(registerWordsBlock(ctx, kit, { train: trainWords, show: showWords }));
+  // In a lesson: the words it has taught so far, and a way to practise them.
+  const lessonInfo = context => { const info = sessionInfo(context); return info?.type === 'lesson' ? info : undefined; };
+  registrations.push(ctx.registerAction({
+    id: 'lesson-words', name: 'Words', icon: icons.words,
+    hidden: context => !lessonInfo(context), disabled: context => !lessonInfo(context),
+    run(context) { const info = lessonInfo(context); if (info) showWords({ lessonId: info.lessonId }); },
+  }));
+  registrations.push(ctx.placeAction({ id: 'lesson-words-top-bar', actionId: 'lesson-words', location: 'top-bar', sessions: ['teaching'] }));
   registrations.push(ctx.onNotification(event => { if ((!event.pluginId || event.pluginId === ctx.manifest.id) && event.topic === 'changed') void refresh(); }));
   registrations.push(ctx.onResync(() => { void refresh(); }));
   registrations.push(ctx.onAppEvent(event => { if (event.type === 'chats-changed') void refresh(); }));

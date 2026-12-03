@@ -9,6 +9,23 @@ export const message = error => error instanceof Error ? error.message : String(
 export const uuid = () => crypto.randomUUID();
 export const percent = value => `${Math.round(value * 100)}%`;
 
+export const STAGE_LABEL = { new: 'New', learning: 'Learning', familiar: 'Familiar', known: 'Known' };
+export const STAGE_HINT = {
+  new: 'Not practised yet', learning: 'Being learned: comes back within minutes or a day', familiar: 'Remembered across days; the gaps are growing',
+  known: 'Remembered across three weeks or more',
+};
+/** "in 10 min", "tomorrow", "in 5 days" for a time a card comes back. */
+export function whenText(due, now = Date.now()) {
+  const ms = due - now;
+  if (ms <= 0) return 'now';
+  if (ms < 90000) return 'in a minute';
+  if (ms < 3600000) return `in ${Math.round(ms / 60000)} min`;
+  const midnight = new Date(now); midnight.setHours(24, 0, 0, 0);
+  if (due < +midnight) return `in ${Math.round(ms / 3600000)} h`;
+  const days = Math.round((new Date(due).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400000);
+  return days <= 1 ? 'tomorrow' : days < 60 ? `in ${days} days` : `in ${Math.round(days / 30)} months`;
+}
+
 /** A child lifetime that ends with any parent. */
 export function lifetime(...parents) {
   const controller = new AbortController();
@@ -26,6 +43,7 @@ export const icons = {
   next: svg('<path d="M5 12h13M13 6l6 6-6 6"/>'),
   more: svg('<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  words: svg('<path d="M4 7h10M4 12h7M4 17h9"/><path d="M17 9l3 8M14 17l3-8M15 14.5h4"/>'),
 };
 
 /** Helpers bound to one plugin activation. */

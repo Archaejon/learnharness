@@ -125,7 +125,16 @@ test('new course → intake session → outline → planned unit → lesson → 
   assert.ok(nodes[1].classList.contains('cr-node-next'));
   nodes[0].click(); await f.settle();
   assert.match(f.container.textContent, /Lesson 1: One suffix set/);
-  assert.match(f.container.textContent, /his \/ hershaky/); assert.match(f.container.textContent, /1 review item added from this lesson/);
+  assert.match(f.container.textContent, /his \/ hershaky/); assert.match(f.container.textContent, /1 item to review from this lesson/);
+  // The lesson's closing ```words``` fence lists its words with a way to practise them, and the top bar has Words.
+  assert.equal(f.actions['lesson-words'].hidden(sessionContext(lessonChat)), false);
+  assert.equal(f.actions['lesson-words'].hidden(sessionContext('chat_unrelated')), true);
+  f.ctx.app.pathname = () => `/chat/${lessonChat}`;
+  const card = f.document.createElement('div'); f.document.body.append(card);
+  f.codeBlocks.words.mount(card, { language: 'words', source: '', meta: '', incomplete: false, signal: new AbortController().signal });
+  await f.settle();
+  assert.match(card.textContent, /This lesson's words · 1my house/); assert.match(card.textContent, /Go through them again|Practise 1 now/); assert.match(card.textContent, /See all/);
+  f.ctx.app.pathname = () => '/plugins/courses/home';
   // Course sessions are kept out of the sidebar's session list.
   assert.ok(f.started.every(session => session.listed === false));
   // Practice beside the lessons: every item of the unit, no ratings, no schedule change.
@@ -136,7 +145,7 @@ test('new course → intake session → outline → planned unit → lesson → 
   await f.click('Show answer', practice());
   assert.equal(f.buttons(practice()).some(b => b.textContent === 'Good'), false, 'no ratings in practice');
   await f.click('Finish', practice());
-  assert.match(practice().textContent, /That was all 1 items of this unit/);
+  assert.match(practice().textContent, /That was all 1 item\./);
   await f.click('Close', practice());
   assert.equal(JSON.stringify((await f.host.call('list-items', { courseId: (await f.host.call('get-state')).courses[0].id })).map(i => i.schedule)), before);
   // The whole unit on one page.

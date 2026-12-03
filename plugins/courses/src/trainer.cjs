@@ -84,11 +84,21 @@ function buildCard(state, item, now, random) {
 function scopeItems(state, scope) {
   const archived = new Set(state.courses.filter(c => c.archived).map(c => c.id));
   const known = new Set(state.courses.map(c => c.id));
-  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId) && (!scope?.unitId || i.unitId === scope.unitId));
+  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId) && (!scope?.unitId || i.unitId === scope.unitId) && (!scope?.lessonId || i.lessonId === scope.lessonId));
+}
+const fromLesson = (item) => item.source === 'lesson';
+/** Where an item stands, in the learner's terms. */
+const STAGES = ['new', 'learning', 'familiar', 'known'];
+const KNOWN_AFTER_DAYS = 21;
+function stageOf(item) {
+  const s = item.schedule;
+  if (s.state === 0) return 'new';
+  if (s.state === 1 || s.state === 3) return 'learning';
+  return s.stability >= KNOWN_AFTER_DAYS ? 'known' : 'familiar';
 }
 function newToday(state, now) {
   const { start, end } = scheduler.dayBounds(now, state.settings.dayStart);
-  return state.reviews.filter(r => r.introduced && r.at >= start && r.at < end).length;
+  return state.reviews.filter(r => r.introduced && !r.taught && r.at >= start && r.at < end).length;
 }
 /** Buckets in presentation order: learning steps that are ready, due reviews, new items, then learning steps coming up. */
 function queue(state, scope, now) {
@@ -98,7 +108,9 @@ function queue(state, scope, now) {
   const ahead = learning.filter(i => i.schedule.due > now && i.schedule.due <= now + LEARN_AHEAD);
   const review = items.filter(i => i.schedule.state === 2 && scheduler.isDue(i.schedule, now, state.settings.dayStart)).sort((a, b) => a.schedule.due - b.schedule.due || a.createdAt - b.createdAt);
   const allowance = Math.max(0, state.settings.newPerDay - newToday(state, now));
-  const fresh = items.filter(i => i.schedule.state === 0).sort((a, b) => a.createdAt - b.createdAt).slice(0, allowance);
+  // Words met in a lesson have already been taught, so the daily limit on new items does not hold them back.
+  const unseen = items.filter(i => i.schedule.state === 0).sort((a, b) => a.createdAt - b.createdAt);
+  const fresh = [...unseen.filter(fromLesson), ...unseen.filter(i => !fromLesson(i)).slice(0, allowance)];
   return { ready, review, fresh, ahead, later: learning.filter(i => i.schedule.due > now + LEARN_AHEAD) };
 }
 function nextCard(state, scope, now, random = Math.random) {
@@ -113,12 +125,12 @@ function rateCard(state, input, now) {
   if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 4) fail('Rate the card Again, Hard, Good or Easy.');
   if (!MODES.includes(input.mode)) fail('Unknown card type.');
   if (item.suspended) fail('That review item is suspended.');
-  const introduced = item.schedule.state === 0;
+  const introduced = item.schedule.state === 0, before = stageOf(item);
   item.schedule = scheduler.rate(item.schedule, input.rating, now, trainerSettings(state.settings));
   item.latestRating = input.rating;
   item.modes = { ...(item.modes ?? {}), [input.mode]: input.rating };
-  state.reviews.push({ at: now, itemId: item.id, rating: input.rating, source: 'trainer', mode: input.mode, ...(introduced ? { introduced: true } : {}) });
-  return item;
+  state.reviews.push({ at: now, itemId: item.id, rating: input.rating, source: 'trainer', mode: input.mode, ...(introduced ? { introduced: true, ...(fromLesson(item) ? { taught: true } : {}) } : {}) });
+  return { item, before, after: stageOf(item) };
 }
 
 function statistics(state, scope, now) {
@@ -153,4 +165,4 @@ function parseImport(text, language) {
 }
 function duplicateKey(item) { return normalizeAnswer(item.fields?.term ?? item.answer); }
 
-module.exports = { MODES, LEARN_AHEAD, AZURE_DEFAULT_VOICES, trainerSettings, canSpeak, voiceFor, modesFor, chooseMode, buildCard, queue, nextCard, rateCard, statistics, parseImport, duplicateKey, vocabBack, intervalText };
+module.exports = { STAGES, KNOWN_AFTER_DAYS, stageOf, fromLesson, scopeItems, MODES, LEARN_AHEAD, AZURE_DEFAULT_VOICES, trainerSettings, canSpeak, voiceFor, modesFor, chooseMode, buildCard, queue, nextCard, rateCard, statistics, parseImport, duplicateKey, vocabBack, intervalText };

@@ -214,4 +214,11 @@ function isDue(schedule, now = Date.now(), startHour = 4) {
   return schedule.due <= now;
 }
 
-module.exports = { createSchedule, rate, preview, chooseCue, studyDay, dayBounds, isDue };
+/** The chance of recalling the item right now (0–1), or null before its first review. */
+function retrievability(schedule, now = Date.now()) {
+  if (!schedule || schedule.state === 0 || !schedule.last_review || !(schedule.stability > 0)) return null;
+  const days = Math.max(0, (now - schedule.last_review) / DAY);
+  return clamp(Math.pow(1 + FACTOR * days / schedule.stability, DECAY), 0, 1);
+}
+
+module.exports = { createSchedule, rate, preview, chooseCue, studyDay, dayBounds, isDue, retrievability };

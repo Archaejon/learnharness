@@ -16,6 +16,7 @@ A layer above the single teaching session:
 - **Each unit ends with a quiz**, in two forms: a fixed, scored quiz written in advance by a worker (multiple choice, typed answers, open questions self-marked against a model answer) and taken on a plugin screen with no model calls; and an optional *AI examiner* session, which is a native practice session scoped to the unit's objectives. A failed quiz adds one review lesson on the objectives that lost marks.
 
 - **A review trainer** runs outside lessons: one item at a time, reveal, self-rate Again/Hard/Good/Easy, with FSRS intervals shown on the buttons. Vocabulary items are shown three ways (read the word, produce it from its meaning with an optional typed answer, or hear it), and the weaker route is favoured. No model calls.
+- **Lessons build the word list themselves.** In a language or text-study course every numbered block of a `sentence` fence (target + meaning, with its reading) becomes a vocabulary item of that lesson, with the sentence as its example. The teacher no longer has to list single words; it lists fixed phrases and patterns. See *Words* below.
 - **Vocabulary lists** hold items without lessons, for words gathered elsewhere: add them by hand or paste tab-separated lines exported from a spreadsheet or another flashcard app.
 - **Speech**: words and phrases can be played aloud in reviews, in the item browser, and inside lessons through a `say` code fence the teacher writes around new phrases (`hidden` makes a listening item).
 
@@ -92,13 +93,24 @@ Subject style is one of `language`, `text-study`, `maths-science` or `general`, 
 
 ## Review trainer and items
 
-`plugins/courses/src/trainer.cjs` decides what comes next: learning steps that are ready, then due reviews, then new items up to the daily allowance, then learning steps due within twenty minutes. Items taught in a lesson enter as reviews (being taught and checked counts as the first review), so only hand-added or imported items are ever "new". The schedule belongs to the item; the route used to test it (read, produce, listen, or plain recall) is chosen per presentation, weighted toward the route last rated lowest, in the same way Flashcards chooses a cue.
+`plugins/courses/src/trainer.cjs` decides what comes next: learning steps that are ready, then due reviews, then new items up to the daily allowance, then learning steps due within twenty minutes. Items the teacher records at the end of a lesson enter as reviews (being taught and checked counts as the first review). Words collected from sentence blocks, and hand-added or imported items, start as "new"; only the last two count against the daily allowance. The schedule belongs to the item; the route used to test it (read, produce, listen, or plain recall) is chosen per presentation, weighted toward the route last rated lowest, in the same way Flashcards chooses a cue.
 
 Lesson warm-ups and the trainer share one schedule. Warm-up and quiz results use day-granular settings (no minute-scale learning steps); the trainer uses the configured learning and relearning steps.
 
 Typed answers (trainer and quiz) are compared without case, punctuation, Latin diacritics or Arabic/Hebrew pointing. That is deliberately lenient about transliteration marks; the learner can overrule the matcher in a quiz and always chooses the rating in the trainer.
 
 The item browser's **Import vocabulary…** dialog takes pasted lines or an Anki deck package (`.apkg`). For a package the learner picks the deck and note type, then says which field holds the word, the meaning and (optionally) the transliteration, example and example meaning; each note becomes one vocabulary item, and words already in the list are skipped. `plugins/courses/src/anki.cjs` reads the package (a ZIP holding a SQLite collection, opened with `node:sqlite`) in the plugin backend. Limits: the file may be at most 20 MB; audio and images are not imported; Anki's scheduling history is not carried over, so every imported item starts as new; card templates are ignored, so a note with several cards is still one item; formatting is reduced to plain text and cloze deletions to their answers; at most 5,000 notes are imported at a time.
+
+## Words: collected from lessons, practised with feedback
+
+`plugins/courses/src/words.cjs` reads a lesson's session record (assistant prose and tool arguments alike), finds the `sentence` fences and adds one `vocab` item per block that is not already in the course (compared without pointing, case or punctuation). Collected items carry `source: 'lesson'`. Collection runs when the lesson completes, and whenever the lesson's, unit's or course's **Words** page is opened, so it also works part-way through a lesson and on lessons taught before this existed. If the teacher lists the same word in `course_lesson_complete`, its fuller entry replaces the collected one.
+
+- **Where the learner meets them.** A lesson's closing message ends with a `words` fence (the tool result asks for it): a card listing the lesson's words with **Practise now**. The lesson's top bar has **Words**; the course map shows **Words** and **Practise** on a lesson and **Words** in the rail under a bar of the four stages.
+- **Practice.** *Practise now* is the review trainer limited to that lesson, unit or course; ratings move the schedule. Collected words start as *New* and are not held back by the daily limit on new items, because they have been taught. *Go through all once* shows everything without touching the schedule.
+- **Feedback.** After each rating the trainer says when the card comes back and whether it changed stage; a sitting ends with a count of cards, answers, items marked Again, stage moves and when things return. The Words page shows per item a stage (*New*, *Learning*, *Familiar*, *Known* = stable for three weeks or more), a five-step memory strength (FSRS retrievability now), when it is due and how often it was forgotten, with a seven-day forecast above the list.
+- **Back into teaching.** Due items are still asked in the next lesson's warm-up. In addition the lesson brief lists up to eight words whose ratings show they are slipping (last rated Again or Hard, or lapsed) and tells the teacher to reuse them in that lesson's sentences rather than quiz them.
+
+Limits: a block's meaning is the teacher's gloss for that sentence, so two forms can share a gloss (the instructions ask for glosses that stand alone); a session whose record was deleted cannot be read; at most 60 words are collected per lesson.
 
 ## Speech
 

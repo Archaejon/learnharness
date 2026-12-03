@@ -1,0 +1,113 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const { activate } = require('../src/backend.cjs');
+const { fakeHost, outline, unitPlan } = require('./helpers.cjs');
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+async function intake(host, goal = 'Learn Damascene Arabic conversation') {
+  const created = await host.call('create-course', { goal });
+  host.sessions.push({ id: 'chat_intake', title: created.title });
+  await host.call('bind-intake', { courseId: created.courseId, chatId: 'chat_intake' });
+  return created;
+}
+async function courseWithPlan(t, options) {
+  const host = fakeHost(t, options); activate(host.ctx);
+  const created = await intake(host);
+  await host.tool('chat_intake', 'teacher', 'course_save_outline', outline());
+  await tick();
+  const task = host.pendingTask('plan-unit-v1');
+  await host.finish(task.id, 'succeeded', unitPlan());
+  const state = await host.call('get-state');
+  return { host, created, state, course: state.courses[0] };
+}
+async function startLesson(host, lessonId, chatId) {
+  const opened = await host.call('open-lesson', { lessonId });
+  assert.ok(opened.start.prompt.includes('Start my next course lesson'));
+  host.sessions.push({ id: chatId, title: opened.start.title });
+  return host.call('bind-lesson', { lessonId, chatId });
+}
+const { wordsInRecord, fenceWords } = require('../src/words.cjs');
+
+const fence = (body, meta = 'lang=ar-SY') => '```sentence ' + meta + '\n' + body + '\n```';
+const HOW = fence('target: [كيف]1 [حضرتك]2؟\nreading: [keef]1 [ḥaḍərtak]2?\nmeaning: [How]1 are [you (formal, to a man)]2?');
+const HOUSE = fence('target: [بيتي]1 [كبير]2.\nreading: [bēti]1 [kbīr]2.\nmeaning: [My house]1 is [big]2.');
+const BUILD = fence('target: [كيف]1 [بيتي]2؟\nmeaning: [How]1 is [my house]2?', 'lang=ar-SY build');
+const lessonRecord = (id, texts) => ({ id, title: 'Lesson', messages: [
+  { role: 'user', content: 'Start my next course lesson.' },
+  { role: 'assistant', content: [{ type: 'text', text: `First sentence:\n\n${texts[0]}\n\nNow a check.` }, { type: 'toolCall', id: 'c1', name: 'explain', arguments: { markdown: texts.slice(1).join('\n\n') } }] },
+] });
+const clock = (t, start = Date.UTC(2026, 11, 3, 12)) => {
+  const real = Date.now; let now = start;
+  Date.now = () => now; t.after(() => { Date.now = real; });
+  return { advance(ms) { now += ms; } };
+};
+
+test('sentence fences give one word per numbered block, with the sentence as its example', () => {
+  const words = fenceWords('lang=ar-SY', 'target: [كيف]1 [حضرتك]2؟\nreading: [keef]1 [ḥaḍərtak]2?\nmeaning: [How]1 are [you]2?\nliteral: How your-presence?');
+  assert.deepEqual(words.map(w => [w.term, w.reading, w.meaning]), [['كيف', 'keef', 'How'], ['حضرتك', 'ḥaḍərtak', 'you']]);
+  assert.equal(words[0].example, 'كيف حضرتك؟'); assert.equal(words[0].exampleMeaning, 'How are you?'); assert.equal(words[0].language, 'ar-SY');
+  assert.deepEqual(fenceWords('', 'target: [شكراً]1!\nmeaning: [Thank you]1!').map(w => [w.term, w.example]), [['شكراً', undefined]], 'a one-block sentence is its own example');
+  assert.deepEqual(fenceWords('', 'target: [؟]1 [كيف]2\nmeaning: [?]1 how'), [], 'punctuation and blocks without a meaning are left out');
+  assert.deepEqual(fenceWords('', 'meaning: [How]1'), []);
+  const record = lessonRecord('x', [HOW, HOUSE, BUILD]);
+  assert.deepEqual(wordsInRecord(record).map(w => w.term), ['كيف', 'حضرتك', 'بيتي', 'كبير'], 'prose and tool arguments are both read; repeats are dropped');
+});
+
+test('a lesson collects its words, the teacher\'s own item wins, and practice gives spaced-review feedback', async t => {
+  const time = clock(t);
+  const { host, course } = await courseWithPlan(t);
+  const unit = course.modules[0].units[0], lesson = unit.lessons[0];
+  await startLesson(host, lesson.id, 'chat_w1');
+  host.records.chat_w1 = lessonRecord('chat_w1', [HOW]);
+  // Mid-lesson: the Words button shows what the lesson has taught so far.
+  let book = await host.call('words', { chatId: 'chat_w1' });
+  assert.deepEqual(book.words.map(w => [w.term, w.stage, w.source]), [['كيف', 'new', 'lesson'], ['حضرتك', 'new', 'lesson']]);
+  assert.deepEqual(book.summary.stages, { new: 2, learning: 0, familiar: 0, known: 0 }); assert.equal(book.summary.fresh, 2);
+  assert.equal((await host.call('words', { chatId: 'chat_w1' })).words.length, 2, 'reading the same transcript again adds nothing');
+  await assert.rejects(host.call('words', { chatId: 'chat_other' }), /not a course lesson/);
+  // One of them is practised before the lesson ends.
+  const how = book.words[0];
+  let state = await host.call('rate-card', { itemId: how.id, mode: 'recognition', rating: 3, requestId: 'w1', lessonId: lesson.id });
+  assert.deepEqual([state.rated.before, state.rated.after, state.rated.itemId], ['new', 'learning', how.id]);
+  assert.ok(state.rated.due > Date.now(), 'the learner is told when it comes back');
+  // The lesson goes on, then completes; the teacher lists كيف itself with a fuller entry.
+  host.records.chat_w1 = lessonRecord('chat_w1', [HOW, HOUSE, BUILD]);
+  const done = await host.tool('chat_w1', 'teacher', 'course_lesson_complete', {
+    summary: 'Greets formally.', targets: lesson.targets.map((_, i) => ({ target: `T${i + 1}`, outcome: 'secure' })),
+    items: [{ kind: 'vocab', prompt: 'how', answer: 'كيف', fields: { term: 'كيف', meaning: 'how', reading: 'kīf', note: 'also شلون' }, target: 'T1' }],
+  });
+  assert.match(done.content[0].text, /3 words from this lesson's sentence blocks are in the learner's review list/);
+  assert.match(done.content[0].text, /```words fence/);
+  book = await host.call('words', { lessonId: lesson.id });
+  assert.deepEqual(book.words.map(w => w.term).sort(), ['بيتي', 'حضرتك', 'كبير', 'كيف'].sort());
+  const kept = book.words.find(w => w.term === 'كيف');
+  assert.equal(kept.source, null, 'the teacher\'s item replaced the collected one'); assert.equal(kept.reading, 'kīf');
+  assert.equal(kept.stage, 'familiar', 'being taught and checked counts as its first review');
+  let view = await host.call('get-state');
+  assert.equal(view.courses[0].modules[0].units[0].lessons[0].words, 4);
+  assert.deepEqual(view.courses[0].review.stages, { new: 3, learning: 0, familiar: 1, known: 0 });
+  // Taught words are not held back by the daily limit on new items.
+  await host.call('save-settings', { newPerDay: 0 });
+  state = await host.call('next-card', { lessonId: lesson.id });
+  assert.equal(state.counts.new, 3); assert.equal(state.card.isNew, true);
+  // Forget one twice, learn the others: the schedule and the next lesson both hear about it.
+  const hard = book.words.find(w => w.term === 'كبير');
+  await host.call('rate-card', { itemId: hard.id, mode: 'recognition', rating: 1, requestId: 'w2', lessonId: lesson.id });
+  for (const [i, w] of book.words.filter(x => x.stage === 'new' && x.id !== hard.id).entries()) await host.call('rate-card', { itemId: w.id, mode: 'production', rating: 4, requestId: `w3${i}`, lessonId: lesson.id });
+  book = await host.call('words', { courseId: course.id });
+  assert.equal(book.summary.reviewedToday, 4); assert.equal(book.summary.forgottenToday, 1);
+  assert.equal(book.words.find(w => w.id === hard.id).stage, 'learning');
+  assert.equal(book.summary.forecast.length, 7); assert.equal(book.summary.forecast.reduce((n, f) => n + f.count, 0) <= 4, true);
+  assert.ok(book.lessons[lesson.id].title);
+  const cards = await host.call('practice-cards', { lessonId: lesson.id });
+  assert.equal(cards.cards.length, 4, 'going through all once covers the whole lesson');
+  time.advance(60 * 60000);
+  await host.call('save-settings', { warmupItems: 0 }); // otherwise the warm-up asks it directly
+  await startLesson(host, unit.lessons[1].id, 'chat_w2');
+  const brief = host.instructionsFor('chat_w2', 'teacher')[0];
+  assert.match(brief, /Words that are not sticking yet[\s\S]*كبير \(kbīr\) — big/);
+  assert.match(brief, /every numbered block that has a target and a meaning becomes a word/);
+});

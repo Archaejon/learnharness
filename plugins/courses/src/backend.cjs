@@ -9,6 +9,7 @@ const anki = require('./anki.cjs');
 const speech = require('./tts.cjs');
 const { createInput } = require('./input.cjs');
 const { createVideos } = require('./videos.cjs');
+const { createWords } = require('./words.cjs');
 
 const fail = (message) => { throw new Error(message); };
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'interrupted'];
@@ -358,11 +359,15 @@ function activate(ctx) {
           prompts.lessonCompleteParameters, input => {
             const result = change(s => {
               const r = domain.applyLessonComplete(s, linked(s, chatId), input, Date.now(), chatId);
-              return { courseId: r.course.id, unitId: r.unit.id, items: r.items.length, repair: r.repair?.title ?? null, unitLessonsDone: r.unitLessonsDone, quizStatus: r.unit.quiz.status };
+              // Words the lesson's sentences taught join its review items without being listed by the teacher.
+              if (wordBook) { wordBook.absorb(s, r.items); wordBook.collect(s, r.lesson.id, Date.now()); r.lesson.outcome.words = Object.values(s.items).filter(i => i.lessonId === r.lesson.id && i.source === 'lesson').length; }
+              return { courseId: r.course.id, unitId: r.unit.id, items: r.items.length, words: r.lesson.outcome.words ?? 0, repair: r.repair?.title ?? null, unitLessonsDone: r.unitLessonsDone, quizStatus: r.unit.quiz.status };
             });
             if (result.unitLessonsDone) { if (result.quizStatus === 'none' || result.quizStatus === 'failed') autoStart('quiz', result.unitId); autoPlanNext(result.courseId); }
             return toolText([
               `Lesson recorded as complete. ${result.items} review item${result.items === 1 ? '' : 's'} scheduled for future warm-ups.`,
+              result.words ? `${result.words} word${result.words === 1 ? '' : 's'} from this lesson's sentence blocks ${result.words === 1 ? 'is' : 'are'} in the learner's review list, waiting for a first practice round.` : '',
+              result.items + result.words ? 'End your closing message with an empty ```words fence on its own lines: it shows the learner these words with a button to practise them now.' : '',
               result.repair ? `Because a target was missed, a repair lesson (“${result.repair}”) has been placed next.` : '',
               result.unitLessonsDone ? 'That was the last lesson of this unit; the unit quiz is available from the Courses page.' : '',
               'Close the lesson for the learner now. Do not start new material.',
@@ -397,7 +402,7 @@ function activate(ctx) {
   // ── view model ────────────────────────────────────────────────────────────
   function sessionIds() { try { return new Set(ctx.learning.listSessions().map(s => s.id)); } catch { return null; } }
   // `input` is created after the first handlers are declared; the view only runs later.
-  let readingLibrary = null, videoLibrary = null;
+  let readingLibrary = null, videoLibrary = null, wordBook = null;
   const inputTotals = (s, courseId) => ({ ...(readingLibrary ? readingLibrary.totals(s, courseId) : { readings: 0, finished: 0, seconds: 0, working: false }), ...(videoLibrary ? videoLibrary.totals(s, courseId) : { videos: 0, watched: 0, videoSeconds: 0 }) });
   function activity(taskId) { if (!taskId) return undefined; try { const t = ctx.workers.get(taskId); return t.activity || t.status; } catch { return undefined; } }
   function view() {
@@ -423,7 +428,7 @@ function activate(ctx) {
           lessons: u.lessons.map(l => {
             const chatId = l.session?.chatId ?? null, missing = !!chatId && !exists(chatId);
             if (chatId && !missing) sessions[chatId] = { type: 'lesson', courseId: c.id, unitId: u.id, lessonId: l.id, done: l.status === 'done' };
-            return { id: l.id, kind: l.kind, title: l.title, goal: l.goal, approach: l.approach, targets: l.targets, status: l.status, chatId: missing ? null : chatId, chatMissing: missing, outcome: l.outcome, reviewsPlanned: l.session ? Object.keys(l.session.reviews).length : 0 };
+            return { id: l.id, kind: l.kind, title: l.title, goal: l.goal, approach: l.approach, targets: l.targets, status: l.status, chatId: missing ? null : chatId, chatMissing: missing, outcome: l.outcome, words: items.filter(i => i.lessonId === l.id).length, reviewsPlanned: l.session ? Object.keys(l.session.reviews).length : 0 };
           }),
         })),
       }));
@@ -435,7 +440,7 @@ function activate(ctx) {
         design: c.design ? { status: c.design.status, error: c.design.error ?? null, activity: activity(c.design.taskId) ?? null } : null, profile: c.profile, teachingNotes: c.teachingNotes,
         progress: domain.progress(c), next, modules,
         language: c.language || null, level: c.level ?? null, input: inputTotals(s, c.id),
-        review: (() => { const q = trainer.queue(s, { courseId: c.id }, now); return { total: items.length, due: q.ready.length + q.review.length, fresh: q.fresh.length, lessonDue: items.filter(i => i.schedule.state === 2 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
+        review: (() => { const q = trainer.queue(s, { courseId: c.id }, now); const stages = { new: 0, learning: 0, familiar: 0, known: 0 }; for (const i of items) if (!i.suspended) stages[trainer.stageOf(i)]++; return { stages, total: items.length, due: q.ready.length + q.review.length, fresh: q.fresh.length, lessonDue: items.filter(i => i.schedule.state === 2 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
       };
     });
     // What a session's top-bar "Next lesson" button should do.
@@ -456,6 +461,8 @@ function activate(ctx) {
   readingLibrary = createInput({ ctx, store, change, register, notify, alive, resolveModel, domain, isDisposed: () => disposed || ctx.signal.aborted, observers });
   // Video for listening practice (videos.cjs).
   videoLibrary = createVideos({ ctx, store, change, register, domain });
+  // Words collected from lessons, and how well each is known (words.cjs).
+  wordBook = createWords({ ctx, store, change, register, domain });
 
   register('get-state', view);
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
@@ -546,7 +553,7 @@ function activate(ctx) {
       if (lesson.session?.chatId) lesson.pastChatIds.push(lesson.session.chatId);
       const brief = domain.buildLessonBrief(s, lesson.id, now);
       lesson.session = { chatId: id, brief: brief.text, reviews: brief.reviews, targets: brief.targets, startedAt: now, logged: [] };
-      lesson.status = 'active'; c.updatedAt = now;
+      lesson.status = 'active'; c.updatedAt = now; delete lesson.words;
       s.bindings[id] = { type: 'lesson', courseId: c.id, lessonId: lesson.id };
     });
     return view();
@@ -665,6 +672,7 @@ function activate(ctx) {
 
   // ── review trainer ────────────────────────────────────────────────────────
   const scopeOf = input => {
+    if (input.lessonId) { const { course: c, lesson } = domain.locateLesson(store.get(), input.lessonId); return { courseId: c.id, lessonId: lesson.id }; }
     if (input.unitId) { const { course: c, unit } = domain.locateUnit(store.get(), input.unitId); return { courseId: c.id, unitId: unit.id }; }
     return input.courseId ? { courseId: domain.course(store.get(), input.courseId).id } : null;
   };
@@ -680,12 +688,12 @@ function activate(ctx) {
   register('rate-card', input => {
     if (typeof input.requestId !== 'string' || !input.requestId) fail('Missing request ID.');
     if (!rateReceipts.has(input.requestId)) {
-      change(s => { trainer.rateCard(s, input, Date.now()); });
-      rateReceipts.set(input.requestId, true);
+      const rated = change(s => { const now = Date.now(), r = trainer.rateCard(s, input, now); return { itemId: r.item.id, before: r.before, after: r.after, due: r.item.schedule.due, rating: input.rating }; });
+      rateReceipts.set(input.requestId, rated);
       if (rateReceipts.size > 200) rateReceipts.delete(rateReceipts.keys().next().value);
     }
     const now = Date.now(), s = store.get(), scope = scopeOf(input);
-    return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now) };
+    return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now), rated: rateReceipts.get(input.requestId) };
   });
 
   // ── review items ──────────────────────────────────────────────────────────

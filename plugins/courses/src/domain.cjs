@@ -247,6 +247,11 @@ function buildLessonBrief(state, lessonId, now) {
   const targets = Object.fromEntries(lesson.targets.map((t, i) => [`T${i + 1}`, t.id]));
   const carried = carryOver(c, lesson.id);
   const recentNotes = (c.notes ?? []).slice(-5).map(n => `- ${n.text}`);
+  // Vocabulary the review schedule shows is not sticking: the teacher works it back into this lesson's sentences.
+  const asked = new Set(due.map(i => i.id));
+  const slipping = courseItems(state, c.id)
+    .filter(i => i.kind === 'vocab' && i.fields?.term && !asked.has(i.id) && i.lessonId !== lesson.id && i.schedule.state !== 0 && (i.schedule.lapses > 0 || (i.latestRating !== null && i.latestRating <= 2)))
+    .sort((a, b) => (a.latestRating ?? 3) - (b.latestRating ?? 3) || b.schedule.lapses - a.schedule.lapses || a.schedule.due - b.schedule.due).slice(0, 8);
   const parts = [
     `## Course: ${c.title}`,
     `Goal: ${c.goal}`,
@@ -265,6 +270,7 @@ function buildLessonBrief(state, lessonId, now) {
     due.length
       ? `### Review items due now (prompt ⇒ expected answer)\n${due.map((item, i) => itemLine(`R${i + 1}`, item, now)).join('\n')}`
       : '### Review items due now\nNone.',
+    ...(slipping.length ? [`### Words that are not sticking yet\nThe learner's own review ratings show these keep slipping. Do not quiz them separately: use them again inside this lesson's model sentences, build prompts and checks where they fit naturally.\n${slipping.map(i => `- ${i.fields.term}${i.fields.reading ? ` (${i.fields.reading})` : ''} — ${i.fields.meaning ?? i.prompt}`).join('\n')}`] : []),
   ];
   return { text: parts.join('\n\n'), reviews, targets };
 }

@@ -1,5 +1,5 @@
 // The review trainer: one card at a time, reveal, self-rate. Local; no model calls.
-import { el, lifetime, message, uuid } from './ui.js';
+import { el, lifetime, message, uuid, whenText, STAGE_LABEL } from './ui.js';
 import answerRules from './answers.cjs';
 
 const { typedMatches } = answerRules;
@@ -10,17 +10,21 @@ const ratingColors = color => {
 };
 const MODE_LABEL = { recall: 'Recall', recognition: 'Read', production: 'Produce', listening: 'Listen' };
 
-/** `practice: true` with a `unitId` runs every item of that unit once, without ratings or schedule changes. */
-export function openTrainer({ ctx, kit, speech, courseId, unitId, practice = false, title, signal, onChanged, getSettings }) {
+/** `practice: true` runs every item of the unit, lesson or course once, without ratings or schedule changes.
+ * Otherwise ratings move the spaced-review schedule, and the learner is told when each card comes back. */
+export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, practice = false, title, signal, onChanged, getSettings }) {
   let handle;
   const close = () => handle?.dispose();
   handle = ctx.ui.openSurface({ title: 'Review', background: 'opaque', onClose: () => { speech.stop(); onChanged?.(); }, content: (container, hostSignal) => {
     const scope = lifetime(signal, hostSignal, ctx.signal), s = scope.signal;
     const root = el('div', 'cr-root cr-trainer'); container.append(root);
-    const head = el('div', 'cr-trainer-head'), stage = el('div', 'cr-trainer-stage'), error = el('p', 'cr-error');
+    const head = el('div', 'cr-trainer-head'), stage = el('div', 'cr-trainer-stage'), error = el('p', 'cr-error'), feedback = el('p', 'cr-muted cr-trainer-feedback');
+    feedback.setAttribute('aria-live', 'polite');
+    const within = lessonId ? { lessonId } : courseId ? { courseId } : {};
+    const round = []; // what each rating of this sitting did to its card
     error.setAttribute('role', 'alert');
     const counts = el('span', 'cr-muted');
-    head.append(el('span', 'cr-trainer-title', title ? `${practice ? 'Practice' : 'Review'}: ${title}` : 'Review'), counts); root.append(head, stage, error);
+    head.append(el('span', 'cr-trainer-title', title ? `${practice ? 'Practice' : 'Review'}: ${title}` : 'Review'), counts); root.append(head, feedback, stage, error);
     let deck = null, position = 0; // practice only
     let page = lifetime(s), current = null, revealed = false, keys = {};
     const showError = cause => { if (!s.aborted) error.textContent = cause ? message(cause) : ''; };
@@ -93,7 +97,16 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, practice = fal
       async function rate(value) {
         if (rating || ps.aborted) return;
         rating = true; showError(''); speech.stop();
-        try { const next = await ctx.call('rate-card', { itemId: card.itemId, mode: card.mode, rating: value, requestId: uuid(), ...(courseId ? { courseId } : {}) }); if (!s.aborted) render(next); }
+        try {
+          const next = await ctx.call('rate-card', { itemId: card.itemId, mode: card.mode, rating: value, requestId: uuid(), ...within });
+          if (s.aborted) return;
+          if (next.rated) {
+            round.push(next.rated);
+            const moved = next.rated.before !== next.rated.after ? ` · ${STAGE_LABEL[next.rated.before]} → ${STAGE_LABEL[next.rated.after]}` : '';
+            feedback.textContent = `${RATINGS[value - 1][1]}: this one comes back ${whenText(next.rated.due)}${moved}`;
+          }
+          render(next);
+        }
         catch (cause) { rating = false; showError(cause); }
       }
       keys[' '] = () => reveal();
@@ -103,14 +116,27 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, practice = fal
     function done(state, ps) {
       const box = el('div', 'cr-card cr-card-done'); stage.append(box);
       if (practice) {
-        box.append(el('p', 'cr-card-term', '✓'), el('p', '', deck.length ? `That was all ${deck.length} items of this unit.` : 'This unit has no review items yet. Lessons add them as you learn.'));
+        box.append(el('p', 'cr-card-term', '✓'), el('p', '', deck.length ? `That was all ${deck.length} item${deck.length === 1 ? '' : 's'}.` : 'There are no review items here yet. Lessons add them as you learn.'));
         const row = el('div', 'cr-actions cr-trainer-controls'); stage.append(row);
         if (deck.length) kit.button(row, 'Go again', () => { position = 0; render(practiceState()); }, ps);
         kit.button(row, 'Close', close, ps, { variant: 'default' }).slot.setAttribute('data-plugin-initial-focus', '');
         return;
       }
       const st = state.statistics;
+      feedback.textContent = '';
       box.append(el('p', 'cr-card-term', '✓'), el('p', '', st.total ? 'Nothing more to review right now.' : 'There are no review items here yet.'));
+      if (round.length) {
+        // Where this sitting left each card: its last rating decides.
+        const last = new Map(); for (const r of round) last.set(r.itemId, r);
+        const cards = [...last.values()], now = Date.now(), endOfDay = new Date(now).setHours(24, 0, 0, 0);
+        const forgotten = round.filter(r => r.rating === 1).length;
+        const up = cards.filter(r => ['new', 'learning', 'familiar', 'known'].indexOf(r.after) > ['new', 'learning', 'familiar', 'known'].indexOf(round.find(x => x.itemId === r.itemId).before)).length;
+        const today = cards.filter(r => r.due < endOfDay).length, tomorrow = cards.filter(r => r.due >= endOfDay && r.due < endOfDay + 86400000).length, later = cards.length - today - tomorrow;
+        const recap = el('div', 'cr-round'); box.append(recap);
+        recap.append(el('p', 'cr-round-line', `This sitting: ${cards.length} card${cards.length === 1 ? '' : 's'}, ${round.length} answer${round.length === 1 ? '' : 's'}${forgotten ? `, ${forgotten} marked Again` : ''}.`));
+        if (up) recap.append(el('p', 'cr-round-line', `${up} moved up a stage.`));
+        recap.append(el('p', 'cr-round-line', `Coming back: ${[today ? `${today} later today` : '', tomorrow ? `${tomorrow} tomorrow` : '', later ? `${later} after that` : ''].filter(Boolean).join(', ')}.`));
+      }
       if (state.nextDueAt) box.append(el('p', 'cr-muted', `The next card is ready at ${new Date(state.nextDueAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}.`));
       if (st.total) box.append(el('p', 'cr-muted', `${st.total} items: ${st.states.review} in review, ${st.states.learning + st.states.relearning} being learned, ${st.states.new} not started.`));
       const row = el('div', 'cr-actions cr-trainer-controls'); stage.append(row);
@@ -120,13 +146,14 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, practice = fal
     root.addEventListener('keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target;
-      if (target instanceof HTMLElement && (target.matches('input, textarea, select, button') || target.isContentEditable)) return;
+      // A typed answer that has been revealed is read-only: the rating keys work from there.
+      if (target instanceof HTMLElement && !(target instanceof HTMLInputElement && target.readOnly) && (target.matches('input, textarea, select, button') || target.isContentEditable)) return;
       const action = keys[event.key];
       if (action) { event.preventDefault(); action(); }
     }, { signal: s });
     stage.append(el('p', 'cr-muted', 'Loading…'));
-    if (practice) ctx.call('unit-practice', { unitId }).then(result => { if (s.aborted) return; deck = result.cards; position = 0; render(practiceState()); }).catch(showError);
-    else ctx.call('next-card', courseId ? { courseId } : {}).then(state => { if (!s.aborted) render(state); }).catch(showError);
+    if (practice) (unitId ? ctx.call('unit-practice', { unitId }) : ctx.call('practice-cards', within)).then(result => { if (s.aborted) return; deck = result.cards; position = 0; render(practiceState()); }).catch(showError);
+    else ctx.call('next-card', within).then(state => { if (!s.aborted) render(state); }).catch(showError);
     return () => { scope.abort(); speech.stop(); root.remove(); };
   } }, { signal });
   if (signal.aborted) handle.dispose(); else signal.addEventListener('abort', () => handle.dispose(), { once: true });
