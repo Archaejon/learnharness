@@ -41,6 +41,19 @@ Each unit of a language or text course has a **Read** tile, and the course rail 
 - **Storage.** One file per text under `core-plugin-data/courses/readings/`; the main snapshot holds an index (`readings`) and background jobs (`inputJobs`). Deleting a course removes its texts.
 - **Not built yet:** video. The plan is in [input-video-plan.md](input-video-plan.md).
 
+## Video for listening practice
+
+The Reading page has a second tab, **Videos**, and the course rail a **Videos** entry. It is step 1 of [input-video-plan.md](input-video-plan.md): a library the learner curates, with a level per video. No transcript or caption is fetched and no media is downloaded.
+
+- **Adding.** Paste a YouTube video, playlist or channel address; pick from **Starter channels** (per language, from the Comprehensible Input Wiki, with the level each channel states); or, with a key, **Search YouTube**. Any other address is kept as a link that opens in the browser.
+- **What is called.** Without a key: YouTube's oEmbed endpoint for one video's title and channel, and its public Atom feeds for a channel or playlist (15 entries). With the learner's own YouTube Data API key: channel @names, up to 50 uploads, lengths and search. The key is stored owner-only in `video-secrets.json`, sent as a header, and never returned to the frontend.
+- **Level.** A1–C2 per video. It is seeded from a level the title states ("A2", "for absolute beginners"), else from the starter channel's stated level. After watching, **Too easy / Right level / Too hard** places the video one below, at, or one above the learner's own level for the course; a direct choice overrides. The list shows videos at the learner's level first, then easier, unlabelled and harder ones.
+- **Playing.** YouTube's embedded player (`youtube-nocookie.com`), driven over its message channel: playing state and position in, speed and "back 10 s" out. Time counts only while the player reports playing, is saved each minute and on close, and the position is remembered. A video that ends is marked watched. Links, and a player that never reports back, take minutes entered by hand.
+- **Beside the player.** Notes per video, and **Keep a word** to add something heard to review.
+- **Code.** `plugins/courses/src/videos.cjs` (operations `video-*`, records in `state.videos`), `watch.js` (tab and player), tests in `tests/videos.test.cjs`.
+
+Not built: transcripts, word marking for video, teacher-assigned videos (steps 2 and 3 of the plan). In the desktop app the player's full-screen button is expected not to work, because the window grants permissions to the app's own origin only; this was not tried in the installed build.
+
 ## Deliberate differences from the teaching theory
 
 [The teaching theory](teaching-methodology.md) says the plan tree's resolution must not leak into the lesson and that planning searches for the minimal tree from current understanding to the goal. Courses keeps both inside a lesson and adds a coarser, durable frame around lessons:

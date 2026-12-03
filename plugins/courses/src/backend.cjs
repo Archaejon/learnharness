@@ -8,6 +8,7 @@ const trainer = require('./trainer.cjs');
 const anki = require('./anki.cjs');
 const speech = require('./tts.cjs');
 const { createInput } = require('./input.cjs');
+const { createVideos } = require('./videos.cjs');
 
 const fail = (message) => { throw new Error(message); };
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'interrupted'];
@@ -396,8 +397,8 @@ function activate(ctx) {
   // ── view model ────────────────────────────────────────────────────────────
   function sessionIds() { try { return new Set(ctx.learning.listSessions().map(s => s.id)); } catch { return null; } }
   // `input` is created after the first handlers are declared; the view only runs later.
-  let readingLibrary = null;
-  const inputTotals = (s, courseId) => (readingLibrary ? readingLibrary.totals(s, courseId) : { readings: 0, finished: 0, seconds: 0, working: false });
+  let readingLibrary = null, videoLibrary = null;
+  const inputTotals = (s, courseId) => ({ ...(readingLibrary ? readingLibrary.totals(s, courseId) : { readings: 0, finished: 0, seconds: 0, working: false }), ...(videoLibrary ? videoLibrary.totals(s, courseId) : { videos: 0, watched: 0, videoSeconds: 0 }) });
   function activity(taskId) { if (!taskId) return undefined; try { const t = ctx.workers.get(taskId); return t.activity || t.status; } catch { return undefined; } }
   function view() {
     alive();
@@ -453,6 +454,8 @@ function activate(ctx) {
 
   // Reading practice: its own operations and workers (input.cjs).
   readingLibrary = createInput({ ctx, store, change, register, notify, alive, resolveModel, domain, isDisposed: () => disposed || ctx.signal.aborted, observers });
+  // Video for listening practice (videos.cjs).
+  videoLibrary = createVideos({ ctx, store, change, register, domain });
 
   register('get-state', view);
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
@@ -636,9 +639,9 @@ function activate(ctx) {
     const c = domain.course(store.get(), input.courseId);
     if (c.design?.status === 'designing' && c.design.taskId) { try { ctx.workers.cancel(c.design.taskId); } catch { /* already finished */ } }
     for (const { unit } of domain.units(c)) for (const j of [unit.plan, unit.quiz]) if (j.taskId && ['planning', 'generating'].includes(j.status)) { try { ctx.workers.cancel(j.taskId); } catch { /* already finished */ } }
-    const readings = readingLibrary.removeCourse(c.id);
+    const readings = readingLibrary.removeCourse(c.id), videos = videoLibrary.removeCourse(c.id);
     change(s => {
-      readings.apply(s);
+      readings.apply(s); videos.apply(s);
       s.courses = s.courses.filter(x => x.id !== c.id);
       const itemIds = new Set(Object.values(s.items).filter(i => i.courseId === c.id).map(i => i.id));
       for (const id of itemIds) delete s.items[id];

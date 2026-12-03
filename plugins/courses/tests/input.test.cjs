@@ -67,7 +67,7 @@ test('Sefaria: aligned segments with per-verse refs, licences kept, ranges acros
   const done = await host.call('input-progress', { readingId: saved.readingId, seconds: 30, finished: true });
   assert.equal(done.seconds, 120); assert.ok(done.finishedAt);
   const state = await host.call('get-state');
-  assert.deepEqual(state.courses[0].input, { readings: 1, finished: 1, seconds: 120, working: false }); assert.equal(state.courses[0].level, 'A2');
+  assert.deepEqual(state.courses[0].input, { readings: 1, finished: 1, seconds: 120, working: false, videos: 0, watched: 0, videoSeconds: 0 }); assert.equal(state.courses[0].level, 'A2');
   // A text marked as read teaches its words: the same passage now counts as fully known.
   assert.equal((await host.call('input-library', { courseId })).readings[0].coverage, 1);
   assert.equal((await host.call('input-delete', { readingId: saved.readingId })).readings.length, 0);

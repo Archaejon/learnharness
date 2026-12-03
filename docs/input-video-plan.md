@@ -1,6 +1,6 @@
 # Video for reading and listening practice: plan
 
-**Status:** plan only, written 2026-12-03. Nothing here is built. It extends the reading library described in [courses.md](courses.md#reading-practice-comprehensible-input). Facts about outside services were checked on that date and are linked; anything not checked is marked.
+**Status:** written 2026-12-03. **Step 1 (the curated video library) is built**; see [courses.md](courses.md#video-for-listening-practice). Steps 2 and 3 are still a plan. It extends the reading library described in [courses.md](courses.md#reading-practice-comprehensible-input). Facts about outside services were checked on that date and are linked; anything not checked is marked.
 
 ## What it should do
 

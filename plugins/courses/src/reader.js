@@ -3,6 +3,7 @@
 // imported), and the reader itself. Translations stay hidden until asked for:
 // the point is to understand the text, not to read the English.
 import { el, lifetime, message, percent } from './ui.js';
+import { createVideoPane } from './watch.js';
 
 const SOURCE_NAME = { generated: 'Written for you', tatoeba: 'Sentences', sefaria: 'Sefaria', quran: 'Quran', pasted: 'Your text', page: 'Web page' };
 const minutes = seconds => (seconds >= 60 ? `${Math.round(seconds / 60)} min` : seconds > 0 ? '<1 min' : '0 min');
@@ -10,37 +11,47 @@ const known = share => (share === null || share === undefined ? '' : `${percent(
 /** How readable a text is for input practice, from the share of its words the learner holds. */
 const fit = share => (share === null || share === undefined ? null : share >= 0.98 ? ['Easy', 'cr-right'] : share >= 0.88 ? ['Right level', 'cr-right'] : share >= 0.7 ? ['Stretch', 'cr-partial'] : ['Hard', 'cr-wrong']);
 
-export function openInput({ ctx, kit, speech, course, unit = null, signal, onChanged }) {
+export function openInput({ ctx, kit, speech, course, unit = null, signal, onChanged, tab: firstTab = 'texts' }) {
   let handle;
   handle = ctx.ui.openSurface({ title: `Reading: ${course.title}`, background: 'opaque', onClose: () => speech.stop(), content: (container, hostSignal) => {
     const scope = lifetime(signal, hostSignal, ctx.signal), s = scope.signal;
     const root = el('div', 'cr-root cr-input-home'); container.append(root);
     const error = el('p', 'cr-error'); error.setAttribute('role', 'alert');
     const guarded = action => async (...args) => { error.textContent = ''; try { await action(...args); } catch (cause) { if (!s.aborted) error.textContent = message(cause); } };
-    let library = null, render = lifetime(s);
+    let library = null, render = lifetime(s), tab = firstTab === 'videos' ? 'videos' : 'texts';
     const apply = value => { library = value; draw(); onChanged?.(); };
-    const load = async () => { library = await ctx.call('input-library', { courseId: course.id }); draw(); };
+    const videos = createVideoPane({ ctx, kit, course, unit, signal: s, onChanged });
+    videos.onRedraw(() => { if (library) draw(); });
+    const load = async () => { [library] = await Promise.all([ctx.call('input-library', { courseId: course.id }), videos.load()]); draw(); };
     const openReading = id => openReader({ ctx, kit, speech, course, readingId: id, signal: s, onChanged: () => { void load().catch(() => {}); onChanged?.(); } });
 
     function draw() {
       render.abort(); render = lifetime(s); const rs = render.signal;
       root.replaceChildren();
       root.append(el('p', 'cr-muted', course.title), el('h2', 'cr-quiz-title', unit ? `Reading for “${unit.title}”` : 'Reading and listening'));
-      root.append(el('p', 'cr-muted', 'Texts you can mostly understand already. Read for meaning; open a translation only when you are stuck. Words you have not met are underlined: tap one to keep it for review.'));
+      const watching = videos.library();
+      const tabs = el('div', 'cr-tabs'); tabs.setAttribute('role', 'tablist'); root.append(tabs);
+      for (const [id, label] of [['texts', `Texts · ${library.readings.length}`], ['videos', `Videos · ${watching.videos.length}`]]) {
+        const button = el('button', `cr-tab${tab === id ? ' cr-tab-on' : ''}`, label); button.type = 'button'; button.setAttribute('role', 'tab'); button.setAttribute('aria-selected', String(tab === id));
+        button.addEventListener('click', () => { tab = id; draw(); }, { signal: rs }); tabs.append(button);
+      }
+      if (tab === 'texts') root.append(el('p', 'cr-muted', 'Texts you can mostly understand already. Read for meaning; open a translation only when you are stuck. Words you have not met are underlined: tap one to keep it for review.'));
       const stats = el('div', 'cr-input-stats'); root.append(stats);
-      stats.append(el('span', '', `${library.finished} of ${library.readings.length} read`), el('span', '', `${minutes(library.seconds)} of reading`), el('span', '', `${library.knownWords} words held`));
+      if (tab === 'texts') stats.append(el('span', '', `${library.finished} of ${library.readings.length} read`), el('span', '', `${minutes(library.seconds)} of reading`), el('span', '', `${library.knownWords} words held`));
+      else stats.append(el('span', '', `${watching.watched} of ${watching.videos.length} watched`), el('span', '', `${minutes(watching.seconds)} of listening`));
       const levelLabel = el('label', 'cr-input-level'); levelLabel.append(el('span', 'cr-muted', 'Level'));
       const level = el('select', 'cr-input'); level.setAttribute('aria-label', 'Your level in this language');
       level.append(Object.assign(el('option', '', 'Not set'), { value: '' }));
       for (const code of library.levels) { const option = Object.assign(el('option', '', code), { value: code }); if (code === library.level) option.selected = true; level.append(option); }
-      level.addEventListener('change', guarded(async () => apply(await ctx.call('input-set-level', { courseId: course.id, level: level.value || null }))), { signal: rs });
+      level.addEventListener('change', guarded(async () => { const next = await ctx.call('input-set-level', { courseId: course.id, level: level.value || null }); await videos.load(); apply(next); }), { signal: rs });
       levelLabel.append(level); stats.append(levelLabel);
       // The language tag decides which sources and voices apply; older courses may not have one.
       const languageLabel = el('label', 'cr-input-level cr-input-language'); languageLabel.append(el('span', 'cr-muted', 'Language'));
       const language = el('input', 'cr-input'); language.value = library.language ?? ''; language.placeholder = 'e.g. ar-SY, fa, he'; language.size = 8; language.setAttribute('aria-label', 'Language tag of this course');
-      language.addEventListener('change', guarded(async () => apply(await ctx.call('input-set-language', { courseId: course.id, language: language.value.trim() }))), { signal: rs });
+      language.addEventListener('change', guarded(async () => { const next = await ctx.call('input-set-language', { courseId: course.id, language: language.value.trim() }); await videos.load(); apply(next); }), { signal: rs });
       languageLabel.append(language); stats.append(languageLabel);
-      if (!library.language) root.append(el('p', 'cr-due', 'Set this course’s language (for example ar-SY for Damascene, fa for Persian, he for Hebrew, jdt for Juhuri) to get sentence search and the right voice.'));
+      if (!library.language) root.append(el('p', 'cr-due', 'Set this course’s language (for example ar-SY for Damascene, fa for Persian, he for Hebrew, jdt for Juhuri) to get sentence search, starter channels and the right voice.'));
+      if (tab === 'videos') { videos.draw(root, rs, guarded, error); return; }
 
       const add = el('div', 'cr-actions cr-input-add'); root.append(add);
       kit.button(add, 'Write one for me', () => generateDialog(), rs, { variant: 'default' });

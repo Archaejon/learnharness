@@ -215,7 +215,7 @@ export function activate(ctx) {
       { key: 'delete', label: 'Delete…', onSelect: () => deleteDialog(course) },
     ], rs);
     const practiseUnit = (course, unit) => openTrainer({ ctx, kit, speech, unitId: unit.id, practice: true, title: unit.title, signal, getSettings: () => snapshot?.settings, onChanged: () => { void refresh(); } });
-    const readInput = (course, unit = null) => openInput({ ctx, kit, speech, course, unit, signal, onChanged: () => { void refresh(); } });
+    const readInput = (course, unit = null, tab = 'texts') => openInput({ ctx, kit, speech, course, unit, tab, signal, onChanged: () => { void refresh(); } });
     const reviewUnit = (course, unit) => openUnitReview({ ctx, kit, speech, course, unit, signal, openLesson: guarded(openLesson), practise: () => practiseUnit(course, unit) });
 
     function lessonDetail(parent, course, unit, lesson, index, rs) {
@@ -364,6 +364,7 @@ export function activate(ctx) {
         const i = course.input ?? { readings: 0, finished: 0, seconds: 0 };
         const reading = el('div', 'cr-rail-actions'); rail.append(reading);
         kit.button(reading, i.readings ? `Reading · ${i.finished}/${i.readings} read · ${Math.round(i.seconds / 60)} min` : 'Reading practice', () => readInput(course), rs, { variant: 'ghost' });
+        kit.button(reading, i.videos ? `Videos · ${i.watched}/${i.videos} watched · ${Math.round((i.videoSeconds || 0) / 60)} min` : 'Videos', () => readInput(course, null, 'videos'), rs, { variant: 'ghost' });
       }
       const index = el('nav', 'cr-module-index'); rail.append(index);
       course.modules.forEach((module, moduleIndex) => {
