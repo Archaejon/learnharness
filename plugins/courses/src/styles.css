@@ -351,6 +351,13 @@
 .cr-root .cr-strength > .cr-strength-on { background: var(--cr-green); }
 .cr-root .cr-rail .cr-stages { margin: 8px 0 12px; }
 .cr-root .cr-trainer-tagging { margin: 0 0 8px; text-align: center; font-size: 12.5px; }
+.cr-root .cr-ask { display: flex; flex-direction: column; gap: 8px; align-items: center; margin-top: 14px; }
+.cr-root .cr-ask-open { align-items: stretch; padding-top: 12px; border-top: 1px solid var(--border, #8883); }
+.cr-root .cr-ask-form { display: flex; gap: 8px; align-items: flex-end; }
+.cr-root .cr-ask-input { flex: 1; resize: vertical; min-height: 2.6em; }
+.cr-root .cr-ask-log { display: flex; flex-direction: column; gap: 12px; }
+.cr-root .cr-ask-question { margin: 0 0 4px; font-weight: 600; }
+.cr-root .cr-ask-answer { padding: 8px 12px; border-left: 3px solid var(--border, #8886); }
 .cr-root .cr-trainer-feedback { min-height: 1.5em; margin: 0 0 6px; text-align: center; font-size: 12.5px; }
 .cr-root .cr-round { margin-top: 12px; }
 .cr-root .cr-round-line { margin: 2px 0; font-size: 13px; color: var(--muted-foreground, #888); }

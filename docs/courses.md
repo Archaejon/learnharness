@@ -97,6 +97,8 @@ Subject style is one of `language`, `text-study`, `maths-science` or `general`, 
 
 Review comes in two halves that are never mixed in one sitting: **vocabulary** (items of kind `vocab`: words and whole sentences) and **concepts** (patterns, concepts, facts and skills that lessons record). Every entry point names its half: the course rail has a Vocabulary line and a Concepts line, each with its own count, Review button and list page; a lesson row and a unit have separate Words and Concepts practice; with several courses the header has Vocabulary and Concepts buttons that review that half across all of them. In the backend this is `kinds: 'vocab' | 'concepts'` on the review scope (`next-card`, `rate-card`, `practice-cards`, `unit-practice`, `words`); without it the scope covers both, which only the lesson warm-up uses.
 
+Every card has **Ask a question** under it, for a word or sentence that does not make sense. The question goes to the planning model in one direct call (`ask-item`, `ctx.inference.complete`, purpose `user`) together with the card: word or sentence, transliteration, meaning, form, example and the lesson it came from. The answer is shown under the card and follow-ups carry the earlier exchange. Asking does not rate the card or move the schedule, and nothing is stored.
+
 Lesson warm-ups and the trainer share one schedule. Warm-up and quiz results use day-granular settings (no minute-scale learning steps); the trainer uses the configured learning and relearning steps.
 
 Typed answers (trainer and quiz) are compared without case, punctuation, Latin diacritics or Arabic/Hebrew pointing. That is deliberately lenient about transliteration marks; the learner can overrule the matcher in a quiz and always chooses the rating in the trainer.

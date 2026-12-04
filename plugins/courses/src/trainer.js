@@ -47,7 +47,7 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
       // for this card when it arrives, unless the learner has already started answering.
       if (state.tagging) {
         stage.append(el('p', 'cr-muted cr-trainer-tagging', 'Adding grammar tags (who, gender, number) to your words. Cards show them as soon as they are ready.'));
-        setTimeout(() => { if (ps.aborted || revealed || stage.querySelector('input.cr-typed')?.value) return; ctx.call('next-card', within).then(next => { if (!ps.aborted && !revealed && !stage.querySelector('input.cr-typed')?.value) render(next); }).catch(() => {}); }, 4000);
+        setTimeout(() => { if (ps.aborted || revealed || stage.querySelector('input.cr-typed')?.value || stage.querySelector('.cr-ask-open')) return; ctx.call('next-card', within).then(next => { if (!ps.aborted && !revealed && !stage.querySelector('input.cr-typed')?.value && !stage.querySelector('.cr-ask-open')) render(next); }).catch(() => {}); }, 4000);
       }
       const card = state.card, box = el('div', 'cr-card'); stage.append(box);
       box.setAttribute('data-plugin-initial-focus', ''); box.tabIndex = -1;
@@ -80,6 +80,7 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
       const controls = el('div', 'cr-actions cr-trainer-controls'); stage.append(controls);
       const revealButton = kit.button(controls, 'Show answer', () => reveal(), ps, { variant: 'default' });
       controls.append(el('span', 'cr-muted cr-hint', input ? 'Enter' : 'Space'));
+      mountAsk(stage, card.itemId, ps);
       const settings = getSettings?.();
       if (frontAudio && settings?.tts?.autoplay !== false) void frontAudio.play();
 
@@ -140,6 +141,36 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
       }
       keys[' '] = () => reveal();
       (input ?? box).focus?.();
+    }
+    // A question about the card on screen ("why this ending?", "this sentence makes no sense"): answered in place by
+    // the planning model, with follow-ups. It does not rate the card or move the schedule.
+    function mountAsk(parent, itemId, ps) {
+      const wrap = el('div', 'cr-ask'); parent.append(wrap);
+      const thread = [];
+      const opener = kit.button(wrap, 'Ask a question', () => open(), ps, { variant: 'ghost', title: 'Ask about this word or sentence. Uses one call to your planning model.' });
+      function open() {
+        opener.slot.hidden = true; wrap.classList.add('cr-ask-open');
+        const log = el('div', 'cr-ask-log'); log.setAttribute('aria-live', 'polite');
+        const form = el('div', 'cr-ask-form'), box = el('textarea', 'cr-input cr-ask-input'), problem = el('p', 'cr-error');
+        box.rows = 2; box.placeholder = 'What does not make sense? For example: why this ending, what does this word do here, is this sentence right?'; box.setAttribute('aria-label', 'Your question about this card'); box.dir = 'auto';
+        form.append(box); wrap.append(log, form, problem);
+        let busy = false;
+        const send = async () => {
+          const question = box.value.trim(); if (busy || !question || ps.aborted) return;
+          busy = true; problem.textContent = ''; button.update({ disabled: true, label: 'Asking…' });
+          const turn = el('div', 'cr-ask-turn'), q = el('p', 'cr-ask-question', question), a = el('div', 'cr-ask-answer'); q.dir = 'auto';
+          a.append(el('p', 'cr-muted', 'Thinking…')); turn.append(q, a); log.append(turn); box.value = '';
+          try {
+            const result = await ctx.call('ask-item', { itemId, question, thread });
+            if (ps.aborted) return;
+            thread.push({ question, answer: result.answer }); a.replaceChildren(); kit.markdown(a, result.answer, ps, 'cr-markdown');
+          } catch (cause) { if (ps.aborted) return; turn.remove(); box.value = question; problem.textContent = message(cause); }
+          busy = false; button.update({ disabled: false, label: thread.length ? 'Ask another' : 'Ask' }); box.focus();
+        };
+        const button = kit.button(form, 'Ask', () => { void send(); }, ps, { variant: 'default' });
+        box.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); event.stopPropagation(); void send(); } }, { signal: ps });
+        box.focus();
+      }
     }
     const practiceState = () => ({ card: deck[position] ?? null, counts: {}, total: deck.length, statistics: null });
     function done(state, ps) {

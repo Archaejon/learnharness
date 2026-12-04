@@ -244,3 +244,23 @@ test('words without a grammar tag are tagged without being asked, and the card t
   // A concepts sitting never starts it.
   assert.equal((await host.call('next-card', { courseId: course.id, kinds: 'concepts' })).tagging, false);
 });
+
+test('a question about the card on screen is answered by the planning model, with the card as context', async t => {
+  const { host, course } = await list(t);
+  await host.call('import-items', { courseId: course.id, text: 'חִזְּקוּ\tstrengthened\tḥizzequ\tהַבָּנִים חִזְּקוּ אֶת־מֹשֶׁה\tThe sons strengthened Moshe' });
+  const [item] = await host.call('list-items', { courseId: course.id });
+  await assert.rejects(host.call('ask-item', { itemId: item.id, question: '  ' }), /Type a question/);
+  await assert.rejects(host.call('ask-item', { itemId: 'nope', question: 'why?' }), /no longer exists/);
+  host.answers.push({ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'It is the plural: **they** strengthened.' }] });
+  const first = await host.call('ask-item', { itemId: item.id, question: 'Why does it end in -u?' });
+  assert.equal(first.answer, 'It is the plural: **they** strengthened.');
+  const sent = host.completions.at(-1);
+  assert.equal(sent.purpose, 'user'); assert.deepEqual(sent.model.id, 'strong');
+  assert.match(sent.context.messages[0].content, /Word: חִזְּקוּ/); assert.match(sent.context.messages[0].content, /The sons strengthened Moshe/); assert.match(sent.context.messages[0].content, /Question: Why does it end in -u\?/);
+  await host.call('ask-item', { itemId: item.id, question: 'And the singular?', thread: [{ question: 'Why does it end in -u?', answer: first.answer }] });
+  assert.match(host.completions.at(-1).context.messages[0].content, /Your earlier answer: It is the plural/);
+  host.answers.push({ role: 'assistant', stopReason: 'error', errorMessage: 'quota', content: [] });
+  await assert.rejects(host.call('ask-item', { itemId: item.id, question: 'x?' }), /did not answer: quota/);
+  // Asking never touches the schedule.
+  assert.equal((await host.call('list-items', { courseId: course.id }))[0].schedule.state, 0);
+});

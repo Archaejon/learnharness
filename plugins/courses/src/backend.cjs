@@ -10,6 +10,7 @@ const speech = require('./tts.cjs');
 const { createInput } = require('./input.cjs');
 const { createVideos } = require('./videos.cjs');
 const { createWords } = require('./words.cjs');
+const { createAsk } = require('./ask.cjs');
 
 const fail = (message) => { throw new Error(message); };
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'interrupted'];
@@ -487,6 +488,7 @@ function activate(ctx) {
   videoLibrary = createVideos({ ctx, store, change, register, domain });
   // Words collected from lessons, and how well each is known (words.cjs).
   wordBook = createWords({ ctx, store, change, register, domain, notify, resolveModel, observers, isDisposed: () => disposed || ctx.signal.aborted });
+  createAsk({ ctx, store, register, domain, resolveModel });
 
   register('get-state', view);
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
@@ -708,7 +710,7 @@ function activate(ctx) {
     const items = Object.values(s.items).filter(i => i.unitId === unit.id && !i.suspended && trainer.inKinds(i, input.kinds)).sort((a, b) => (order.get(a.lessonId) ?? 99) - (order.get(b.lessonId) ?? 99) || a.createdAt - b.createdAt);
     return { courseTitle: c.title, unitTitle: unit.title, cards: items.map(item => trainer.buildCard(s, item, now)) };
   });
-  register('next-card', input => { const scope = scopeOf(input), tagging = scope?.kinds === 'concepts' ? false : !!wordBook?.autoTag(scope?.courseId ?? null); const now = Date.now(), s = store.get(); return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now), tagging }; });
+  register('next-card', async input => { const scope = scopeOf(input), tagging = scope?.kinds === 'concepts' ? false : !!(await wordBook?.autoTag(scope?.courseId ?? null)); const now = Date.now(), s = store.get(); return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now), tagging }; });
   const rateReceipts = new Map(); // a retried rating must not be applied twice
   register('rate-card', input => {
     if (typeof input.requestId !== 'string' || !input.requestId) fail('Missing request ID.');

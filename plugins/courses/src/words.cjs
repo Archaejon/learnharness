@@ -184,7 +184,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
       pending.push(lesson.id);
     }
     if (pending.length) change(state => { const now = Date.now(); for (const id of pending) collect(state, id, now); });
-    autoTag(scope.courseId);
+    void autoTag(scope.courseId);
   }
 
   function describe(state, item, now) {
@@ -271,7 +271,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
         }
         delete c.tagging;
       });
-      if (task.status === 'succeeded') autoTag(courseId); // more than one batch of words: carry on
+      if (task.status === 'succeeded') void autoTag(courseId); // more than one batch of words: carry on
     } catch (error) { console.error('[courses] could not save grammar tags:', error); }
   }
   function watchTags(courseId, requestId, taskId) {
@@ -316,18 +316,15 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
   }
   /** Tag a course's untagged words without being asked, so a card can say which form it wants. One model call per
    * batch. A failed run is not retried here: the Words page shows the error and a button. */
-  function autoTag(courseId) {
+  async function autoTag(courseId) {
     if (!startTags || isDisposed?.()) return false;
-    const s = store.get(), ids = courseId ? [courseId] : s.courses.filter(c => !c.archived).map(c => c.id);
-    let working = false;
+    const ids = courseId ? [courseId] : store.get().courses.filter(c => !c.archived).map(c => c.id);
     for (const id of ids) {
-      const c = s.courses.find(x => x.id === id); if (!c) continue;
-      if (c.tagging?.status === 'working') { working = true; continue; }
-      if (c.tagging || !untagged(s, id).length) continue;
-      working = true;
-      startTags(id).catch(() => {}); // no planning model yet, or it could not start: the Words page says why
+      const s = store.get(), c = s.courses.find(x => x.id === id);
+      if (!c || c.tagging || !untagged(s, id).length) continue;
+      await startTags(id).catch(() => {}); // no planning model yet, or it could not start: the Words page says why
     }
-    return working;
+    return store.get().courses.some(c => ids.includes(c.id) && c.tagging?.status === 'working');
   }
   // Go through a scope's items once, without touching the schedule.
   register('practice-cards', input => {

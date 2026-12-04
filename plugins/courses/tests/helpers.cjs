@@ -8,7 +8,7 @@ function fakeHost(t, { sessions = [], records = {}, slots = { strong: { model: {
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'courses-test-'));
   const controller = new AbortController();
   const cleanups = [], handlers = new Map(), definitions = new Map(), tasks = new Map(), emitted = [];
-  const instructions = [], toolFactories = [];
+  const instructions = [], toolFactories = [], completions = [], answers = [];
   const waiters = new Map(), subscribers = new Map();
   let nextTask = 1;
   const snapshot = (task) => structuredClone(task);
@@ -42,7 +42,7 @@ function fakeHost(t, { sessions = [], records = {}, slots = { strong: { model: {
     manifest: { id: 'courses' }, directory: dataDirectory, dataDirectory, signal: controller.signal,
     cleanup(fn) { if (typeof fn === 'function') cleanups.push(fn); },
     learning: { directory: dataDirectory, listSessions: () => sessions.map(s => ({ messageCount: 3, phase: 'teach', ...s })), getSession: id => records[id] ?? (sessions.some(s => s.id === id) ? { id, title: sessions.find(s => s.id === id).title, messages: [] } : null) },
-    inference: { catalog: async () => ({ slots, models: Object.values(slots).filter(Boolean).map(s => s.model) }) },
+    inference: { catalog: async () => ({ slots, models: Object.values(slots).filter(Boolean).map(s => s.model) }), complete: async request => { completions.push(request); return answers.shift() ?? { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'An answer.' }] }; } },
     workers,
     events: { on: () => () => {}, emit: (topic) => emitted.push(topic) },
     handle(name, handler) { handlers.set(name, handler); return () => handlers.delete(name); },
@@ -51,7 +51,7 @@ function fakeHost(t, { sessions = [], records = {}, slots = { strong: { model: {
   };
   t.after(() => { controller.abort(); for (const fn of cleanups.reverse()) fn(); fs.rmSync(dataDirectory, { recursive: true, force: true }); });
   return {
-    ctx, dataDirectory, sessions, records, tasks, emitted, slots,
+    ctx, dataDirectory, sessions, records, tasks, emitted, slots, completions, answers,
     call: async (name, input) => { if (!handlers.has(name)) throw new Error(`No handler ${name}`); return handlers.get(name)(input); },
     instructionsFor: (chatId, agent) => instructions.filter(i => i.agents.includes(agent)).map(i => typeof i.text === 'function' ? i.text({ chatId, agent }) : i.text).filter(Boolean),
     toolsFor: (chatId, agent) => toolFactories.filter(f => f.agents.includes(agent)).flatMap(f => f.create({ chatId, agent })),
