@@ -1409,14 +1409,42 @@ export function Chat({
 		const timer = window.setTimeout(release, 1500);
 		for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) window.addEventListener(type, release, { capture: true, passive: true });
 	};
+	/** A page that has just opened is read from its start. While the tutor is
+	 *  still writing it the scroller would follow the growing text to the end,
+	 *  so the top is held until the learner scrolls, clicks or types. */
+	const releaseTop = useRef<(() => void) | null>(null);
+	const holdTop = () => {
+		releaseTop.current?.();
+		const context = scrollContextRef.current;
+		const scroller = context?.scrollRef.current;
+		if (!context || !scroller) return;
+		const land = () => { context.stopScroll(); scroller.scrollTop = 0; };
+		land();
+		const content = scroller.firstElementChild;
+		if (!content || typeof ResizeObserver === "undefined") return;
+		const types = ["wheel", "touchstart", "pointerdown", "keydown"];
+		const release = () => {
+			observer.disconnect();
+			for (const type of types) window.removeEventListener(type, release, true);
+			if (releaseTop.current === release) releaseTop.current = null;
+		};
+		const observer = new ResizeObserver(land);
+		observer.observe(content);
+		for (const type of types) window.addEventListener(type, release, { capture: true, passive: true });
+		releaseTop.current = release;
+	};
+	useEffect(() => () => releaseTop.current?.(), []);
 	const activePageId = lesson.activePage?.id;
 	const wasPaged = useRef(paged);
+	const shownPageId = useRef(activePageId);
 	useIsoLayoutEffect(() => {
 		const context = scrollContextRef.current;
 		if (wasPaged.current !== paged) {
 			// The view just switched (here, or in Settings).
 			wasPaged.current = paged;
 			pageScrollIntent.current = false;
+			shownPageId.current = activePageId;
+			releaseTop.current?.();
 			const anchors = viewSwitchAnchors.current;
 			viewSwitchAnchors.current = [];
 			if (!paged) {
@@ -1436,17 +1464,16 @@ export function Chat({
 			}
 			return;
 		}
-		const navigated = pageScrollIntent.current;
 		pageScrollIntent.current = false;
-		if (paged && navigated && context) {
-			if (lesson.onLast) landAtBottom();
-			else {
-				context.stopScroll();
-				if (context.scrollRef.current) context.scrollRef.current.scrollTop = 0;
-			}
-		}
+		// Another page is showing, by the learner's navigation or because the
+		// lesson moved on: start at its top. A jump to a cited passage lands
+		// on that passage instead.
+		const changed = shownPageId.current !== activePageId;
+		shownPageId.current = activePageId;
 		const after = afterPageChange.current;
 		afterPageChange.current = null;
+		if (paged && changed && context && !after) holdTop();
+		else if (changed) releaseTop.current?.();
 		after?.();
 	}, [paged, activePageId]);
 	// The learner acted (a message sent, a question answered or skipped):
