@@ -18,19 +18,22 @@ const MODE_LABEL = { recall: 'Recall', recognition: 'Read', production: 'Produce
 
 /** `practice: true` runs every item of the unit, lesson or course once, without ratings or schedule changes.
  * Otherwise ratings move the spaced-review schedule, and the learner is told when each card comes back. */
-export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, practice = false, title, signal, onChanged, getSettings }) {
+/** `kinds` narrows the sitting to one half of the review: 'vocab' (words and sentences) or 'concepts'. */
+export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kinds, practice = false, title, signal, onChanged, getSettings }) {
+  const what = kinds === 'vocab' ? 'Vocabulary' : kinds === 'concepts' ? 'Concepts' : null;
+  const name = what ? `${what} ${practice ? 'practice' : 'review'}` : practice ? 'Practice' : 'Review';
   let handle;
   const close = () => handle?.dispose();
-  handle = ctx.ui.openSurface({ title: 'Review', background: 'opaque', onClose: () => { speech.stop(); onChanged?.(); }, content: (container, hostSignal) => {
+  handle = ctx.ui.openSurface({ title: name, background: 'opaque', onClose: () => { speech.stop(); onChanged?.(); }, content: (container, hostSignal) => {
     const scope = lifetime(signal, hostSignal, ctx.signal), s = scope.signal;
     const root = el('div', 'cr-root cr-trainer'); container.append(root);
     const head = el('div', 'cr-trainer-head'), stage = el('div', 'cr-trainer-stage'), error = el('p', 'cr-error'), feedback = el('p', 'cr-muted cr-trainer-feedback');
     feedback.setAttribute('aria-live', 'polite');
-    const within = lessonId ? { lessonId } : courseId ? { courseId } : {};
+    const within = { ...(lessonId ? { lessonId } : courseId ? { courseId } : {}), ...(kinds ? { kinds } : {}) };
     const round = []; // what each rating of this sitting did to its card
     error.setAttribute('role', 'alert');
     const counts = el('span', 'cr-muted');
-    head.append(el('span', 'cr-trainer-title', title ? `${practice ? 'Practice' : 'Review'}: ${title}` : 'Review'), counts); root.append(head, feedback, stage, error);
+    head.append(el('span', 'cr-trainer-title', title ? `${name}: ${title}` : name), counts); root.append(head, feedback, stage, error);
     let deck = null, position = 0; // practice only
     let page = lifetime(s), current = null, revealed = false, keys = {};
     const showError = cause => { if (!s.aborted) error.textContent = cause ? message(cause) : ''; };
@@ -172,7 +175,7 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, prac
       if (action) { event.preventDefault(); action(); }
     }, { signal: s });
     stage.append(el('p', 'cr-muted', 'Loading…'));
-    if (practice) (unitId ? ctx.call('unit-practice', { unitId }) : ctx.call('practice-cards', within)).then(result => { if (s.aborted) return; deck = result.cards; position = 0; render(practiceState()); }).catch(showError);
+    if (practice) (unitId ? ctx.call('unit-practice', { unitId, ...(kinds ? { kinds } : {}) }) : ctx.call('practice-cards', within)).then(result => { if (s.aborted) return; deck = result.cards; position = 0; render(practiceState()); }).catch(showError);
     else ctx.call('next-card', within).then(state => { if (!s.aborted) render(state); }).catch(showError);
     return () => { scope.abort(); speech.stop(); root.remove(); };
   } }, { signal });

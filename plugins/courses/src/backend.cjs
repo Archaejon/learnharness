@@ -427,6 +427,8 @@ function activate(ctx) {
   let readingLibrary = null, videoLibrary = null, wordBook = null;
   const inputTotals = (s, courseId) => ({ ...(readingLibrary ? readingLibrary.totals(s, courseId) : { readings: 0, finished: 0, seconds: 0, working: false }), ...(videoLibrary ? videoLibrary.totals(s, courseId) : { videos: 0, watched: 0, videoSeconds: 0 }) });
   function activity(taskId) { if (!taskId) return undefined; try { const t = ctx.workers.get(taskId); return t.activity || t.status; } catch { return undefined; } }
+  /** One half of the review (vocabulary or concepts): how many items, and how many wait now. */
+  const split = (state, scope, now) => { const q = trainer.queue(state, scope, now); return { total: trainer.scopeItems(state, scope).length, due: q.ready.length + q.review.length, fresh: q.fresh.length }; };
   function view() {
     alive();
     const s = store.get(), now = Date.now(), live = sessionIds();
@@ -445,12 +447,12 @@ function activate(ctx) {
             activity: u.quiz.status === 'generating' ? activity(u.quiz.taskId) : undefined,
             attempts: u.quiz.attempts.map(a => ({ at: a.at, score: a.score, passed: a.passed })),
           },
-          items: (() => { const own = items.filter(i => i.unitId === u.id); return { total: own.length, due: own.filter(i => i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
+          items: (() => { const own = items.filter(i => i.unitId === u.id); return { total: own.length, vocab: own.filter(i => !i.suspended && i.kind === 'vocab').length, concepts: own.filter(i => !i.suspended && i.kind !== 'vocab').length, vocabDue: own.filter(i => !i.suspended && i.kind === 'vocab' && i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length, conceptsDue: own.filter(i => !i.suspended && i.kind !== 'vocab' && i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length, due: own.filter(i => i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
           exams: Object.entries(u.exams ?? {}).filter(([chatId]) => exists(chatId)).map(([chatId, e]) => ({ chatId, startedAt: e.startedAt, report: e.report ?? null })),
           lessons: u.lessons.map(l => {
             const chatId = l.session?.chatId ?? null, missing = !!chatId && !exists(chatId);
             if (chatId && !missing) sessions[chatId] = { type: 'lesson', courseId: c.id, unitId: u.id, lessonId: l.id, done: l.status === 'done' };
-            return { id: l.id, kind: l.kind, title: l.title, goal: l.goal, approach: l.approach, targets: l.targets, status: l.status, chatId: missing ? null : chatId, chatMissing: missing, outcome: l.outcome, words: items.filter(i => i.lessonId === l.id).length, reviewsPlanned: l.session ? Object.keys(l.session.reviews).length : 0 };
+            return { id: l.id, kind: l.kind, title: l.title, goal: l.goal, approach: l.approach, targets: l.targets, status: l.status, chatId: missing ? null : chatId, chatMissing: missing, outcome: l.outcome, words: items.filter(i => i.lessonId === l.id && i.kind === 'vocab').length, concepts: items.filter(i => i.lessonId === l.id && i.kind !== 'vocab').length, reviewsPlanned: l.session ? Object.keys(l.session.reviews).length : 0 };
           }),
         })),
       }));
@@ -462,7 +464,7 @@ function activate(ctx) {
         design: c.design ? { status: c.design.status, error: c.design.error ?? null, activity: activity(c.design.taskId) ?? null } : null, profile: c.profile, teachingNotes: c.teachingNotes,
         progress: domain.progress(c), next, modules,
         language: c.language || null, level: c.level ?? null, input: inputTotals(s, c.id),
-        review: (() => { const q = trainer.queue(s, { courseId: c.id }, now); const stages = { new: 0, learning: 0, familiar: 0, known: 0 }; for (const i of items) if (!i.suspended) stages[trainer.stageOf(i)]++; return { stages, total: items.length, due: q.ready.length + q.review.length, fresh: q.fresh.length, lessonDue: items.filter(i => i.schedule.state === 2 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
+        review: (() => { const q = trainer.queue(s, { courseId: c.id }, now); const stages = { new: 0, learning: 0, familiar: 0, known: 0 }; for (const i of items) if (!i.suspended) stages[trainer.stageOf(i)]++; return { stages, total: items.length, due: q.ready.length + q.review.length, fresh: q.fresh.length, vocab: split(s, { courseId: c.id, kinds: 'vocab' }, now), concepts: split(s, { courseId: c.id, kinds: 'concepts' }, now), lessonDue: items.filter(i => i.schedule.state === 2 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
       };
     });
     // What a session's top-bar "Next lesson" button should do.
@@ -471,7 +473,7 @@ function activate(ctx) {
       info.next = c ? domain.nextAction(c) : { type: 'complete' };
     }
     const all = trainer.queue(s, null, now);
-    return { revision: s.revision, settings: s.settings, speechKeys: tts.keyFlags(), courses, sessions, review: { due: all.ready.length + all.review.length, fresh: all.fresh.length } };
+    return { revision: s.revision, settings: s.settings, speechKeys: tts.keyFlags(), courses, sessions, review: { due: all.ready.length + all.review.length, fresh: all.fresh.length, vocab: split(s, { kinds: 'vocab' }, now), concepts: split(s, { kinds: 'concepts' }, now) } };
   }
 
   // ── operations ────────────────────────────────────────────────────────────
@@ -694,15 +696,16 @@ function activate(ctx) {
 
   // ── review trainer ────────────────────────────────────────────────────────
   const scopeOf = input => {
-    if (input.lessonId) { const { course: c, lesson } = domain.locateLesson(store.get(), input.lessonId); return { courseId: c.id, lessonId: lesson.id }; }
-    if (input.unitId) { const { course: c, unit } = domain.locateUnit(store.get(), input.unitId); return { courseId: c.id, unitId: unit.id }; }
-    return input.courseId ? { courseId: domain.course(store.get(), input.courseId).id } : null;
+    const kinds = trainer.KINDS.includes(input.kinds) ? { kinds: input.kinds } : null;
+    if (input.lessonId) { const { course: c, lesson } = domain.locateLesson(store.get(), input.lessonId); return { courseId: c.id, lessonId: lesson.id, ...kinds }; }
+    if (input.unitId) { const { course: c, unit } = domain.locateUnit(store.get(), input.unitId); return { courseId: c.id, unitId: unit.id, ...kinds }; }
+    return input.courseId ? { courseId: domain.course(store.get(), input.courseId).id, ...kinds } : kinds;
   };
   // Extra practice on one unit: every item of the unit once, in lesson order, with no effect on the schedule.
   register('unit-practice', input => {
     const s = store.get(), { course: c, unit } = domain.locateUnit(s, input.unitId), now = Date.now();
     const order = new Map(unit.lessons.map((l, i) => [l.id, i]));
-    const items = Object.values(s.items).filter(i => i.unitId === unit.id && !i.suspended).sort((a, b) => (order.get(a.lessonId) ?? 99) - (order.get(b.lessonId) ?? 99) || a.createdAt - b.createdAt);
+    const items = Object.values(s.items).filter(i => i.unitId === unit.id && !i.suspended && trainer.inKinds(i, input.kinds)).sort((a, b) => (order.get(a.lessonId) ?? 99) - (order.get(b.lessonId) ?? 99) || a.createdAt - b.createdAt);
     return { courseTitle: c.title, unitTitle: unit.title, cards: items.map(item => trainer.buildCard(s, item, now)) };
   });
   register('next-card', input => { const now = Date.now(), s = store.get(), scope = scopeOf(input); return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now) }; });

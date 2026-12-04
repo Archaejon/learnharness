@@ -113,10 +113,13 @@ function buildCard(state, item, now, random) {
   };
 }
 
+/** Review is split in two: vocabulary (words and whole sentences) and concepts (patterns, concepts, facts, skills). */
+const KINDS = ['vocab', 'concepts'];
+const inKinds = (item, kinds) => (kinds === 'vocab' ? item.kind === 'vocab' : kinds === 'concepts' ? item.kind !== 'vocab' : true);
 function scopeItems(state, scope) {
   const archived = new Set(state.courses.filter(c => c.archived).map(c => c.id));
   const known = new Set(state.courses.map(c => c.id));
-  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId) && (!scope?.unitId || i.unitId === scope.unitId) && (!scope?.lessonId || i.lessonId === scope.lessonId));
+  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId) && (!scope?.unitId || i.unitId === scope.unitId) && (!scope?.lessonId || i.lessonId === scope.lessonId) && inKinds(i, scope?.kinds));
 }
 const fromLesson = (item) => item.source === 'lesson';
 /** Where an item stands, in the learner's terms. */
@@ -209,4 +212,4 @@ function sameWord(a, b) {
 }
 function duplicateKey(item) { return normalizeAnswer(item.fields?.term ?? item.answer); }
 
-module.exports = { sameWord, formOf, rivals, ambiguous, STAGES, KNOWN_AFTER_DAYS, stageOf, fromLesson, scopeItems, MODES, LEARN_AHEAD, AZURE_DEFAULT_VOICES, trainerSettings, canSpeak, voiceFor, modesFor, chooseMode, buildCard, queue, nextCard, rateCard, statistics, parseImport, duplicateKey, vocabBack, intervalText };
+module.exports = { KINDS, inKinds, sameWord, formOf, rivals, ambiguous, STAGES, KNOWN_AFTER_DAYS, stageOf, fromLesson, scopeItems, MODES, LEARN_AHEAD, AZURE_DEFAULT_VOICES, trainerSettings, canSpeak, voiceFor, modesFor, chooseMode, buildCard, queue, nextCard, rateCard, statistics, parseImport, duplicateKey, vocabBack, intervalText };

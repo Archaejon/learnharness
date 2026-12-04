@@ -11,7 +11,8 @@ export function openUnitReview({ ctx, kit, speech, course, unit, signal, openLes
     root.append(el('p', 'cr-muted', course.title), el('h2', 'cr-quiz-title', unit.title));
     if (unit.summary) root.append(el('p', '', unit.summary));
     const actions = el('div', 'cr-actions'); root.append(actions);
-    if (unit.items.total) kit.button(actions, `Practise ${unit.items.total} items`, () => { handle?.dispose(); practise(); }, s, { variant: 'default' });
+    if (unit.items.vocab) kit.button(actions, `Practise ${unit.items.vocab} word${unit.items.vocab === 1 ? '' : 's'}`, () => { handle?.dispose(); practise('vocab'); }, s, { variant: 'default' });
+    if (unit.items.concepts) kit.button(actions, `Practise ${unit.items.concepts} concept${unit.items.concepts === 1 ? '' : 's'}`, () => { handle?.dispose(); practise('concepts'); }, s, unit.items.vocab ? {} : { variant: 'default' });
     root.append(el('h3', 'cr-subheading', 'What this unit is for'));
     const objectives = el('ul', 'cr-targets'); for (const objective of unit.objectives) objectives.append(el('li', '', objective)); root.append(objectives);
     const attempt = unit.quiz.attempts.at(-1);

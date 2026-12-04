@@ -125,7 +125,7 @@ test('new course → intake session → outline → planned unit → lesson → 
   assert.ok(nodes[1].classList.contains('cr-node-next'));
   nodes[0].click(); await f.settle();
   assert.match(f.container.textContent, /Lesson 1: One suffix set/);
-  assert.match(f.container.textContent, /his \/ hershaky/); assert.match(f.container.textContent, /1 item to review from this lesson/);
+  assert.match(f.container.textContent, /his \/ hershaky/); assert.match(f.container.textContent, /1 word from this lesson/);
   // The lesson's closing ```words``` fence lists its words with a way to practise them, and the top bar has Words.
   assert.equal(f.actions['lesson-words'].hidden(sessionContext(lessonChat)), false);
   assert.equal(f.actions['lesson-words'].hidden(sessionContext('chat_unrelated')), true);
@@ -140,8 +140,8 @@ test('new course → intake session → outline → planned unit → lesson → 
   // Practice beside the lessons: every item of the unit, no ratings, no schedule change.
   const before = JSON.stringify((await f.host.call('list-items', { courseId: (await f.host.call('get-state')).courses[0].id })).map(i => i.schedule));
   f.container.querySelector('.cr-node-tile').click(); await f.settle();
-  const practice = () => [...f.document.querySelectorAll('[role=dialog]')].find(d => d.getAttribute('aria-label') === 'Review');
-  assert.match(practice().textContent, /Practice: Suffixes on nouns/); assert.match(practice().textContent, /1 of 1 · practice does not change your review schedule/);
+  const practice = () => [...f.document.querySelectorAll('[role=dialog]')].find(d => d.getAttribute('aria-label') === 'Vocabulary practice');
+  assert.match(practice().textContent, /Vocabulary practice: Suffixes on nouns/); assert.match(practice().textContent, /1 of 1 · practice does not change your review schedule/);
   await f.click('Show answer', practice());
   assert.equal(f.buttons(practice()).some(b => b.textContent === 'Good'), false, 'no ratings in practice');
   await f.click('Finish', practice());
@@ -256,19 +256,30 @@ test('a vocabulary list: create, import through the item browser, then review in
   assert.match(browser().textContent, /3 items/);
   // Review from the browser: the surface closes and the trainer opens.
   await f.click('Review now', browser());
-  const trainer = () => [...f.document.querySelectorAll('[role=dialog]')].find(d => d.getAttribute('aria-label') === 'Review');
-  assert.equal(browser(), undefined); assert.match(trainer().textContent, /Review: Damascene words/); assert.match(trainer().textContent, /0 learning · 0 due · 3 new/);
+  // Words and concepts are reviewed apart: the two words first, the fact in a sitting of its own.
+  let label = 'Vocabulary review';
+  const trainer = () => [...f.document.querySelectorAll('[role=dialog]')].find(d => d.getAttribute('aria-label') === label);
+  assert.equal(browser(), undefined); assert.match(trainer().textContent, /Vocabulary review: Damascene words/); assert.match(trainer().textContent, /0 learning · 0 due · 2 new/);
   let rated = 0;
-  for (let guard = 0; guard < 12 && !/Nothing more to review right now/.test(trainer().textContent); guard++) {
+  const sitting = async () => { for (let guard = 0; guard < 12 && !/Nothing more to review right now/.test(trainer().textContent); guard++) {
     const input = trainer().querySelector('input.cr-typed');
     if (input) { input.value = /house/.test(trainer().textContent) ? 'bet' : 'wrong'; }
     await f.click('Show answer', trainer());
     if (input) assert.match(trainer().textContent, input.value === 'bet' ? /✓ Matches/ : /✗ Does not match/);
     assert.match(trainer().textContent, /4 · \d/, 'rating buttons show the next interval');
     await f.click('Easy', trainer()); rated++;
-  }
+  } };
+  await sitting();
+  assert.equal(rated, 2);
+  assert.match(trainer().textContent, /2 items: 2 in review/);
+  await f.click('Close', trainer());
+  await f.notify();
+  assert.doesNotMatch(f.container.textContent, /Vocabulary \(/);
+  label = 'Concepts review';
+  await f.click('Concepts (1)');
+  assert.match(trainer().textContent, /Concepts review/); assert.doesNotMatch(trainer().textContent, /house/);
+  await sitting();
   assert.equal(rated, 3);
-  assert.match(trainer().textContent, /3 items: 3 in review/);
   await f.click('Close', trainer());
   await f.notify();
   assert.match(f.container.textContent, /3 items · 0 due · 0 new today/);

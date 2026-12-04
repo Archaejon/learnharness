@@ -35,9 +35,10 @@ function strengthMeter(word) {
 const returns = word => (word.suspended ? 'Suspended' : word.stage === 'new' ? 'Waiting for a first practice' : word.isDue ? 'Due now' : `Back ${whenText(word.due)}`);
 
 /** `scope` is `{courseId}`, `{unitId}`, `{lessonId}` or `{chatId}` (a lesson's session). */
-export function openWords({ ctx, kit, speech, scope, title, signal, onChanged, train, browse }) {
+export function openWords({ ctx, kit, speech, scope, title, signal, onChanged, train, browse, kinds = 'vocab' }) {
   let handle;
-  handle = ctx.ui.openSurface({ title: 'Words', background: 'opaque', onClose: () => { speech.stop(); onChanged?.(); }, content: (container, hostSignal) => {
+  const concepts = kinds === 'concepts', Name = concepts ? 'Concepts' : 'Words';
+  handle = ctx.ui.openSurface({ title: Name, background: 'opaque', onClose: () => { speech.stop(); onChanged?.(); }, content: (container, hostSignal) => {
     const life = lifetime(signal, hostSignal, ctx.signal), s = life.signal;
     const root = el('div', 'cr-root cr-vws'); container.append(root);
     const error = el('p', 'cr-error'); error.setAttribute('role', 'alert');
@@ -45,18 +46,23 @@ export function openWords({ ctx, kit, speech, scope, title, signal, onChanged, t
     body.append(el('p', 'cr-muted', 'Loading…'));
     let data = null, filter = 'all', page = lifetime(s);
     const showError = cause => { if (!s.aborted) error.textContent = cause ? message(cause) : ''; };
-    const load = async () => { data = await ctx.call('words', scope); if (!s.aborted) draw(); };
-    const go = (practice) => { const within = data.scope.lessonId ? { lessonId: data.scope.lessonId } : data.scope.unitId ? { unitId: data.scope.unitId } : { courseId: data.scope.courseId }; handle?.dispose(); train(within, heading(), practice); };
+    const load = async () => { data = await ctx.call('words', { ...scope, kinds }); if (!s.aborted) draw(); };
+    const go = (practice) => { const within = data.scope.lessonId ? { lessonId: data.scope.lessonId } : data.scope.unitId ? { unitId: data.scope.unitId } : { courseId: data.scope.courseId }; handle?.dispose(); train({ ...within, kinds }, heading(), practice); };
+    const switchTo = other => { handle?.dispose(); openWords({ ctx, kit, speech, scope, title, signal, onChanged, train, browse, kinds: other }); };
     const heading = () => title ?? data?.lesson?.title ?? data?.courseTitle ?? '';
 
     function draw() {
       page.abort(); page = lifetime(s); body.replaceChildren();
       const ps = page.signal, sum = data.summary, words = data.words;
-      body.append(el('p', 'cr-muted', data.lesson ? `${data.courseTitle} · lesson` : data.courseTitle), el('h2', 'cr-quiz-title', `Words: ${heading()}`));
+      body.append(el('p', 'cr-muted', data.lesson ? `${data.courseTitle} · lesson` : data.courseTitle), el('h2', 'cr-quiz-title', `${Name}: ${heading()}`));
+      const other = data.other?.total ? data.other : null, otherLabel = other ? `${other.kinds === 'concepts' ? 'Concepts' : 'Words'} (${other.total})` : '';
       if (!words.length) {
-        body.append(el('p', 'cr-muted', data.lesson
+        body.append(el('p', 'cr-muted', concepts
+          ? 'No concepts yet. Lessons add the patterns, rules and facts they teach here, apart from the words.'
+          : data.lesson
           ? 'No words have been collected from this lesson yet. They are picked up from the lesson\'s coloured sentence blocks as it goes, and from what the teacher records at the end.'
           : 'No words yet. Lessons add them as you learn: each coloured block of a model sentence becomes a word here.'));
+        if (other) { const row = el('div', 'cr-actions'); body.append(row); kit.button(row, otherLabel, () => switchTo(other.kinds), ps); }
         return;
       }
       const waiting = sum.due + sum.fresh;
@@ -79,10 +85,11 @@ export function openWords({ ctx, kit, speech, scope, title, signal, onChanged, t
       const actions = el('div', 'cr-actions'); body.append(actions);
       if (waiting) kit.button(actions, `Practise ${waiting} now`, () => go(false), ps, { variant: 'default' }).slot.setAttribute('data-plugin-initial-focus', '');
       kit.button(actions, 'Go through all once', () => go(true), ps, { title: 'Extra practice that does not change the review schedule' });
+      if (other) kit.button(actions, otherLabel, () => switchTo(other.kinds), ps, { variant: 'ghost', title: other.kinds === 'concepts' ? 'The patterns, rules and facts taught in lessons, reviewed apart from the words' : 'The words and sentences, reviewed apart from the concepts' });
       if (browse && !data.scope.lessonId) kit.button(actions, 'Edit items…', () => { handle?.dispose(); browse(); }, ps, { variant: 'ghost' });
       // Words collected before forms were recorded: a model reads them once and labels who, gender and number.
       const forms = data.forms;
-      if (forms?.available && (forms.untagged || forms.status)) {
+      if (!concepts && forms?.available && (forms.untagged || forms.status)) {
         const note = el('div', 'cr-vw-tagging'); body.append(note);
         if (forms.status === 'working') { note.append(el('p', 'cr-muted', 'Adding grammar tags (who, gender, number) to your words…')); setTimeout(() => { if (!ps.aborted) load().catch(showError); }, 3000); }
         else {
@@ -97,6 +104,7 @@ export function openWords({ ctx, kit, speech, scope, title, signal, onChanged, t
       const chips = el('div', 'cr-tabs cr-vw-filters'); body.append(chips);
       const matches = (word, key) => key === 'all' || (key === 'words' ? !word.sentence : key === 'sentences' ? word.sentence : key === 'now' ? word.isDue || (word.stage === 'new' && !word.suspended) : word.stage === key);
       for (const [key, label] of FILTERS) {
+        if (concepts && (key === 'words' || key === 'sentences')) continue;
         const count = words.filter(w => matches(w, key)).length;
         if (key !== 'all' && !count) continue;
         const chip = el('button', `cr-tab${filter === key ? ' cr-tab-on' : ''}`, `${label} ${count}`); chip.type = 'button';
@@ -152,11 +160,13 @@ export function registerWordsBlock(ctx, kit, { train, show }) {
     const path = ctx.app.pathname(), chatId = path.startsWith('/chat/') ? decodeURIComponent(path.slice('/chat/'.length)) : null;
     if (!chatId) return () => root.remove();
     let page = null;
-    const load = () => ctx.call('words', { chatId }).then(data => {
+    const load = () => ctx.call('words', { chatId, kinds: 'vocab' }).then(data => {
       if (block.signal.aborted) return;
       page?.abort(); page = lifetime(block.signal); root.replaceChildren();
       const ps = page.signal, sum = data.summary, waiting = sum.due + sum.fresh;
-      if (!data.words.length) { root.append(el('p', 'cr-muted', 'No words were collected from this lesson.')); return; }
+      const concepts = data.other?.total ? data.other : null;
+      const conceptsButton = parent => { if (concepts) kit.button(parent, `Concepts (${concepts.total})`, () => show({ lessonId: data.scope.lessonId }, data.lesson?.title, undefined, 'concepts'), ps, { variant: 'ghost', title: 'What this lesson taught besides words, reviewed on its own' }); };
+      if (!data.words.length) { root.append(el('p', 'cr-muted', 'No words were collected from this lesson.')); if (concepts) { const row = el('div', 'cr-actions'); root.append(row); conceptsButton(row); } return; }
       root.append(el('p', 'cr-vws-card-title', `This lesson's words · ${data.words.length}`));
       const chips = el('div', 'cr-vws-card-chips'); root.append(chips);
       for (const word of data.words.slice(0, 14)) {
@@ -168,10 +178,11 @@ export function registerWordsBlock(ctx, kit, { train, show }) {
         ? `${waiting} to practise now. Rate each answer and it comes back just before you would forget it.`
         : sum.nextDueAt ? `All practised. The next one comes back ${whenText(sum.nextDueAt)}.` : 'All practised.'));
       const actions = el('div', 'cr-actions'); root.append(actions);
-      const within = { lessonId: data.scope.lessonId };
+      const within = { lessonId: data.scope.lessonId, kinds: 'vocab' };
       if (waiting) kit.button(actions, `Practise ${waiting} now`, () => train(within, data.lesson?.title, false, load), ps, { variant: 'default' });
       else kit.button(actions, 'Go through them again', () => train(within, data.lesson?.title, true, load), ps);
-      kit.button(actions, 'See all', () => show(within, data.lesson?.title), ps, { variant: 'ghost' });
+      kit.button(actions, 'See all', () => show({ lessonId: data.scope.lessonId }, data.lesson?.title), ps, { variant: 'ghost' });
+      conceptsButton(actions);
     }).catch(() => { if (!block.signal.aborted) root.replaceChildren(); }); // not a course lesson: show nothing
     void load();
     return () => { page?.abort(); root.remove(); };

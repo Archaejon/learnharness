@@ -60,7 +60,7 @@ export function activate(ctx) {
 
   // ── words: practise a lesson's, a unit's or a course's items; see how well they are known ──
   const trainWords = (within, title, practice = false, after) => openTrainer({ ctx, kit, speech, ...within, practice, title, signal: ctx.signal, getSettings: () => snapshot?.settings, onChanged: () => { void refresh(); after?.(); } });
-  const showWords = (scope, title, browse) => openWords({ ctx, kit, speech, scope, title, signal: ctx.signal, train: trainWords, browse, onChanged: () => { void refresh(); } });
+  const showWords = (scope, title, browse, kinds = 'vocab') => openWords({ ctx, kit, speech, scope, title, kinds, signal: ctx.signal, train: trainWords, browse, onChanged: () => { void refresh(); } });
 
   // ── starting native sessions ──────────────────────────────────────────────
   /** Create the session, link it to its course record, then open it. */
@@ -104,11 +104,12 @@ export function activate(ctx) {
     const showError = cause => { if (!signal.aborted) error.textContent = cause ? message(cause) : ''; };
     const guarded = action => async (...args) => { showError(''); try { await action(...args); } catch (cause) { showError(cause); } };
 
-    const reviewAll = kit.button(headerActions, 'Review', () => review(null), signal);
+    // Vocabulary and concepts are reviewed apart: one sitting is either words and sentences, or what lessons taught about them.
+    const reviewAll = { vocab: kit.button(headerActions, 'Vocabulary', () => review(null, 'vocab'), signal, { title: 'Review the words and sentences of every course' }), concepts: kit.button(headerActions, 'Concepts', () => review(null, 'concepts'), signal, { title: 'Review the patterns, rules and facts of every course' }) };
     kit.button(headerActions, 'New vocabulary list', () => newListDialog(), signal);
     kit.button(headerActions, 'New course', () => newCourseDialog(), signal, { variant: 'default', icon: icons.plus });
-    const review = course => openTrainer({ ctx, kit, speech, courseId: course?.id ?? null, title: course?.title ?? null, signal, getSettings: () => snapshot?.settings, onChanged: () => { void refresh(); } });
-    const browse = course => openItems({ ctx, kit, speech, course, signal, onChanged: () => { void refresh(); }, review: () => review(course) });
+    const review = (course, kinds) => openTrainer({ ctx, kit, speech, courseId: course?.id ?? null, kinds, title: course?.title ?? null, signal, getSettings: () => snapshot?.settings, onChanged: () => { void refresh(); } });
+    const browse = course => openItems({ ctx, kit, speech, course, signal, onChanged: () => { void refresh(); }, review: () => { const v = course.review.vocab; review(course, v.due + v.fresh || !course.review.concepts.total ? 'vocab' : 'concepts'); } });
     function newListDialog() {
       kit.dialog('New vocabulary list', signal, ({ root: body, actions, signal: ds, run, close }) => {
         body.append(el('p', 'cr-muted', 'A list of words and phrases to review on their own, without lessons. Add entries by hand or paste them from a spreadsheet or another flashcard app.'));
@@ -219,9 +220,16 @@ export function activate(ctx) {
       { key: 'archive', label: course.archived ? 'Unarchive' : 'Archive', onSelect: guarded(() => mutate('update-course', { courseId: course.id, archived: !course.archived })) },
       { key: 'delete', label: 'Delete…', onSelect: () => deleteDialog(course) },
     ], rs);
-    const practiseUnit = (course, unit) => openTrainer({ ctx, kit, speech, unitId: unit.id, practice: true, title: unit.title, signal, getSettings: () => snapshot?.settings, onChanged: () => { void refresh(); } });
+    // "Vocabulary (12)" and "Concepts (3)": whichever halves have something waiting.
+    const reviewButtons = (row, course, rs, options = {}) => {
+      for (const [kinds, label] of [['vocab', 'Vocabulary'], ['concepts', 'Concepts']]) {
+        const half = course.review[kinds], waiting = half.due + half.fresh;
+        if (waiting) kit.button(row, `${label} (${waiting})`, () => review(course, kinds), rs, { ...options, title: `Review ${label.toLowerCase()} only` });
+      }
+    };
+    const practiseUnit = (course, unit, kinds) => openTrainer({ ctx, kit, speech, unitId: unit.id, kinds, practice: true, title: unit.title, signal, getSettings: () => snapshot?.settings, onChanged: () => { void refresh(); } });
     const readInput = (course, unit = null, tab = 'texts') => openInput({ ctx, kit, speech, course, unit, tab, signal, onChanged: () => { void refresh(); } });
-    const reviewUnit = (course, unit) => openUnitReview({ ctx, kit, speech, course, unit, signal, openLesson: guarded(openLesson), practise: () => practiseUnit(course, unit) });
+    const reviewUnit = (course, unit) => openUnitReview({ ctx, kit, speech, course, unit, signal, openLesson: guarded(openLesson), practise: kinds => practiseUnit(course, unit, kinds) });
 
     function lessonDetail(parent, course, unit, lesson, index, rs) {
       const panel = el('div', 'cr-lesson-panel'); parent.append(panel);
@@ -256,10 +264,17 @@ export function activate(ctx) {
       if (lesson.outcome?.summary) panel.append(el('p', 'cr-muted', `Outcome: ${lesson.outcome.summary}`));
       if (lesson.words) {
         const row = el('div', 'cr-next'); panel.append(row);
-        row.append(el('span', 'cr-muted', `${lesson.words} item${lesson.words === 1 ? '' : 's'} to review from this lesson.`));
+        row.append(el('span', 'cr-muted', `${lesson.words} word${lesson.words === 1 ? '' : 's'} from this lesson.`));
         kit.button(row, 'Words', () => showWords({ lessonId: lesson.id }, lesson.title), rs);
-        kit.button(row, 'Practise', () => trainWords({ lessonId: lesson.id }, lesson.title), rs, { variant: 'ghost' });
-      } else if (lesson.chatId && (course.subject === 'language' || course.subject === 'text-study')) {
+        kit.button(row, 'Practise', () => trainWords({ lessonId: lesson.id, kinds: 'vocab' }, lesson.title), rs, { variant: 'ghost' });
+      }
+      if (lesson.concepts) {
+        const row = el('div', 'cr-next'); panel.append(row);
+        row.append(el('span', 'cr-muted', `${lesson.concepts} concept${lesson.concepts === 1 ? '' : 's'} from this lesson.`));
+        kit.button(row, 'Concepts', () => showWords({ lessonId: lesson.id }, lesson.title, undefined, 'concepts'), rs);
+        kit.button(row, 'Practise', () => trainWords({ lessonId: lesson.id, kinds: 'concepts' }, lesson.title), rs, { variant: 'ghost' });
+      }
+      if (!lesson.words && lesson.chatId && (course.subject === 'language' || course.subject === 'text-study')) {
         const row = el('div', 'cr-next'); panel.append(row);
         kit.button(row, 'Collect words from this lesson', () => showWords({ lessonId: lesson.id }, lesson.title), rs, { variant: 'ghost' });
       }
@@ -319,7 +334,8 @@ export function activate(ctx) {
       });
       // The unit's own tools sit beside its lessons.
       const anyDone = unit.lessons.some(l => l.status === 'done');
-      if (unit.items.total) sideTile(nodes, 'Aa', 'Practice', `Practise this unit's ${unit.items.total} items (does not change the review schedule)`, () => practiseUnit(course, unit), rs, unit.items.due ? 'cr-node-due' : '');
+      if (unit.items.vocab) sideTile(nodes, 'Aa', 'Words', `Practise this unit's ${unit.items.vocab} words and sentences (does not change the review schedule)`, () => practiseUnit(course, unit, 'vocab'), rs, unit.items.vocabDue ? 'cr-node-due' : '');
+      if (unit.items.concepts) sideTile(nodes, '◆', 'Concepts', `Practise the ${unit.items.concepts} patterns, rules and facts this unit taught (does not change the review schedule)`, () => practiseUnit(course, unit, 'concepts'), rs, unit.items.conceptsDue ? 'cr-node-due' : '');
       if (course.language || course.subject === 'language' || course.subject === 'text-study') sideTile(nodes, '❝', 'Read', 'Reading practice at your level: texts written for you, open sources, or your own', () => readInput(course, unit), rs, course.input?.working ? 'cr-node-due' : '');
       if (anyDone) sideTile(nodes, '☰', 'Review', 'Everything this unit covered, in one place', () => reviewUnit(course, unit), rs);
       if (unit.status === 'quiz' || unit.status === 'complete' || unit.quiz.status !== 'none') {
@@ -358,7 +374,7 @@ export function activate(ctx) {
         const r = course.review;
         rail.append(el('p', r.due || r.fresh ? 'cr-due' : 'cr-muted', r.total ? `${r.total} items · ${r.due} due · ${r.fresh} new today` : 'No entries yet.'));
         const row = el('div', 'cr-rail-actions'); rail.append(row);
-        if (r.due || r.fresh) kit.button(row, 'Review', () => review(course), rs, { variant: 'default', icon: icons.next });
+        reviewButtons(row, course, rs, { variant: 'default', icon: icons.next });
         kit.button(row, r.total ? 'Browse and add' : 'Add entries', () => browse(course), rs, r.total ? {} : { variant: 'default' });
         path.append(el('p', 'cr-muted', 'A vocabulary list has no lessons. Review it here, or add its words to a course later.'));
         return;
@@ -370,9 +386,15 @@ export function activate(ctx) {
       const daily = el('div', 'cr-daily'); rail.append(daily);
       const r = course.review;
       daily.append(el('span', 'cr-daily-count', String(r.due)), el('span', 'cr-muted', r.total ? `of ${r.total} items due for review` : 'review items so far'));
-      const row = el('div', 'cr-rail-actions'); rail.append(row);
-      if (r.due || r.fresh) kit.button(row, 'Start review', () => review(course), rs);
-      if (r.total) kit.button(row, 'Words', () => showWords({ courseId: course.id }, course.title, () => browse(course)), rs, { variant: 'ghost' });
+      // Two reviews, kept apart: the words, and what the lessons taught about the language or subject.
+      for (const [kinds, label, list] of [['vocab', 'Vocabulary', 'Words'], ['concepts', 'Concepts', 'List']]) {
+        const half = r[kinds]; if (!half.total) continue;
+        const waiting = half.due + half.fresh, line = el('div', 'cr-review-half'); rail.append(line);
+        line.append(el('span', waiting ? 'cr-due' : 'cr-muted', `${label} · ${half.total} · ${waiting ? `${waiting} to review` : 'none due'}`));
+        const row = el('div', 'cr-rail-actions'); line.append(row);
+        if (waiting) kit.button(row, 'Review', () => review(course, kinds), rs, { title: `Review ${label.toLowerCase()} only` });
+        kit.button(row, list, () => showWords({ courseId: course.id }, course.title, () => browse(course), kinds), rs, { variant: 'ghost' });
+      }
       if (r.total) stageBar(rail, r.stages);
       if (course.language || course.subject === 'language' || course.subject === 'text-study') {
         const i = course.input ?? { readings: 0, finished: 0, seconds: 0 };
@@ -400,8 +422,10 @@ export function activate(ctx) {
       const rs = render.signal;
       const courses = [...state.courses].filter(c => showArchived || !c.archived).sort((a, b) => b.updatedAt - a.updatedAt);
       archivedButton.slot.hidden = !state.courses.some(c => c.archived);
-      const dueAll = state.review.due + state.review.fresh;
-      reviewAll.slot.hidden = courses.length < 2; reviewAll.update({ label: dueAll ? `Review everything (${dueAll})` : 'Review everything', disabled: !dueAll });
+      for (const [kinds, label] of [['vocab', 'Vocabulary'], ['concepts', 'Concepts']]) {
+        const half = state.review[kinds], waiting = half.due + half.fresh;
+        reviewAll[kinds].slot.hidden = courses.length < 2 || !half.total; reviewAll[kinds].update({ label: waiting ? `${label} (${waiting})` : label, disabled: !waiting });
+      }
       if (!courses.length) {
         const empty = el('div', 'cr-empty');
         empty.append(el('p', '', state.courses.length ? 'All your courses are archived.' : 'No courses yet.'),

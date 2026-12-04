@@ -204,3 +204,24 @@ test('lessons mention audio only when the course language can be spoken', async 
   const items = await host.call('list-items', { courseId: state.courses[0].id });
   assert.equal(items[0].fields.language, 'ar-SY');
 });
+
+test('vocabulary and concepts are reviewed apart', async t => {
+  const { host, course } = await list(t);
+  await host.call('import-items', { courseId: course.id, text: 'بيت\thouse\nشو\twhat' });
+  await host.call('add-item', { courseId: course.id, item: { kind: 'fact', prompt: 'Who wrote the grammar?', answer: 'Cowell' } });
+  const state = await host.call('get-state'), review = state.courses[0].review;
+  assert.deepEqual([review.total, review.vocab.total, review.vocab.fresh, review.concepts.total, review.concepts.fresh], [3, 2, 2, 1, 1]);
+  assert.deepEqual([state.review.vocab.fresh, state.review.concepts.fresh], [2, 1]);
+  // A concepts sitting never shows a word, and rating its one card ends it while the words still wait.
+  const first = await host.call('next-card', { courseId: course.id, kinds: 'concepts' });
+  assert.equal(first.total, 1); assert.equal(first.statistics.total, 1); assert.match(JSON.stringify(first.card), /Who wrote the grammar/);
+  const after = await host.call('rate-card', { itemId: first.card.itemId, mode: first.card.mode, rating: 4, requestId: 'r1', courseId: course.id, kinds: 'concepts' });
+  assert.equal(after.card, null);
+  const words = await host.call('next-card', { kinds: 'vocab' });
+  assert.equal(words.total, 2); assert.doesNotMatch(JSON.stringify(words.card), /grammar/);
+  // The word list and the concept list are separate pages, each pointing at the other.
+  const page = await host.call('words', { courseId: course.id, kinds: 'vocab' });
+  assert.equal(page.words.length, 2); assert.deepEqual(page.other, { kinds: 'concepts', total: 1, waiting: 0 });
+  assert.equal((await host.call('words', { courseId: course.id, kinds: 'concepts' })).words.length, 1);
+  assert.equal((await host.call('practice-cards', { courseId: course.id, kinds: 'concepts' })).cards.length, 1);
+});

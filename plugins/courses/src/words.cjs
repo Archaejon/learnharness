@@ -219,16 +219,16 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
     };
   }
   const scopeFor = (input) => {
-    const s = store.get();
+    const s = store.get(), kinds = trainer.KINDS.includes(input.kinds) ? { kinds: input.kinds } : null;
     if (input.chatId) {
       const binding = typeof input.chatId === 'string' && Object.hasOwn(s.bindings, input.chatId) ? s.bindings[input.chatId] : null;
       if (binding?.type !== 'lesson') fail('This session is not a course lesson.');
       const { course: c, lesson } = domain.locateLesson(s, binding.lessonId);
-      return { courseId: c.id, lessonId: lesson.id };
+      return { courseId: c.id, lessonId: lesson.id, ...kinds };
     }
-    if (input.lessonId) { const { course: c, lesson } = domain.locateLesson(s, input.lessonId); return { courseId: c.id, lessonId: lesson.id }; }
-    if (input.unitId) { const { course: c, unit } = domain.locateUnit(s, input.unitId); return { courseId: c.id, unitId: unit.id }; }
-    return { courseId: domain.course(s, input.courseId).id };
+    if (input.lessonId) { const { course: c, lesson } = domain.locateLesson(s, input.lessonId); return { courseId: c.id, lessonId: lesson.id, ...kinds }; }
+    if (input.unitId) { const { course: c, unit } = domain.locateUnit(s, input.unitId); return { courseId: c.id, unitId: unit.id, ...kinds }; }
+    return { courseId: domain.course(s, input.courseId).id, ...kinds };
   };
 
   // The words of a lesson, a unit or a whole course, with where each one stands.
@@ -239,7 +239,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
     const order = new Map(); let n = 0;
     for (const { unit } of domain.units(c)) for (const lesson of unit.lessons) order.set(lesson.id, { index: n++, title: lesson.title, unitId: unit.id, unitTitle: unit.title });
     const items = Object.values(s.items)
-      .filter(i => i.courseId === c.id && (!scope.unitId || i.unitId === scope.unitId) && (!scope.lessonId || i.lessonId === scope.lessonId))
+      .filter(i => i.courseId === c.id && (!scope.unitId || i.unitId === scope.unitId) && (!scope.lessonId || i.lessonId === scope.lessonId) && trainer.inKinds(i, scope.kinds))
       .sort((a, b) => (order.get(a.lessonId)?.index ?? 1e6) - (order.get(b.lessonId)?.index ?? 1e6) || a.createdAt - b.createdAt);
     const lesson = scope.lessonId ? domain.locateLesson(s, scope.lessonId).lesson : null;
     return {
@@ -247,6 +247,8 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
       lesson: lesson ? { id: lesson.id, title: lesson.title, status: lesson.status } : null,
       lessons: Object.fromEntries([...order].map(([id, value]) => [id, value])),
       words: items.map(item => describe(s, item, now)), summary: summary(s, scope, now),
+      // The other half of the review (concepts beside words, or the reverse), so the page can point to it.
+      other: scope.kinds ? (() => { const kinds = scope.kinds === 'vocab' ? 'concepts' : 'vocab', q = trainer.queue(s, { ...scope, kinds }, now); return { kinds, total: trainer.scopeItems(s, { ...scope, kinds }).length, waiting: q.ready.length + q.review.length + q.fresh.length }; })() : null,
       forms: { untagged: untagged(s, c.id).length, status: c.tagging?.status ?? null, error: c.tagging?.error ?? null, available: !!ctx.workers?.start && !!resolveModel },
     };
   });

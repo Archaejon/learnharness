@@ -178,6 +178,7 @@
 .cr-root .cr-rail .cr-muted, .cr-root .cr-rail p { margin: 0; }
 .cr-root .cr-rail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .cr-root .cr-daily { display: flex; align-items: baseline; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border, #8883); }
+.cr-root .cr-review-half { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; font-size: 13px; }
 .cr-root .cr-daily-count { font-size: 26px; font-weight: 700; line-height: 1; }
 .cr-root .cr-module-index { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; border-top: 1px solid var(--border, #8883); }
 .cr-root .cr-module-link { display: flex; justify-content: space-between; gap: 8px; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
