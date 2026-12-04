@@ -225,3 +225,22 @@ test('vocabulary and concepts are reviewed apart', async t => {
   assert.equal((await host.call('words', { courseId: course.id, kinds: 'concepts' })).words.length, 1);
   assert.equal((await host.call('practice-cards', { courseId: course.id, kinds: 'concepts' })).cards.length, 1);
 });
+
+test('words without a grammar tag are tagged without being asked, and the card then shows the form', async t => {
+  const { host, course } = await list(t);
+  await host.call('import-items', { courseId: course.id, text: 'חִזְּקוּ\tstrengthened\tḥizzequ\nחִזֵּק\tstrengthened\tḥizzeq' });
+  const first = await host.call('next-card', { courseId: course.id, kinds: 'vocab' });
+  assert.equal(first.tagging, true);
+  await new Promise(resolve => setImmediate(resolve));
+  const task = host.pendingTask('tag-words-v1');
+  assert.ok(task, 'the tagging job started on its own'); assert.match(task.prompt, /ḥizzequ/);
+  assert.equal((await host.call('next-card', { courseId: course.id, kinds: 'vocab' })).tagging, true);
+  assert.equal(host.tasks.size, 1, 'one job at a time');
+  await host.finish(task.id, 'succeeded', { forms: [{ n: 1, form: 'about a group' }, { n: 2, form: 'about a man' }] });
+  const items = await host.call('list-items', { courseId: course.id });
+  assert.deepEqual(items.map(i => i.fields.form), ['about a group', 'about a man']);
+  const after = await host.call('next-card', { courseId: course.id, kinds: 'vocab' });
+  assert.equal(after.tagging, false); assert.equal(host.tasks.size, 1, 'nothing left to tag');
+  // A concepts sitting never starts it.
+  assert.equal((await host.call('next-card', { courseId: course.id, kinds: 'concepts' })).tagging, false);
+});

@@ -43,6 +43,12 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
       const ps = page.signal, c = state.counts;
       counts.textContent = practice ? (deck && state.card ? `${position + 1} of ${deck.length} · practice does not change your review schedule` : '') : state.total ? `${c.learning} learning · ${c.review} due · ${c.new} new` : '';
       if (!state.card) { done(state, ps); return; }
+      // Words without a grammar tag are being labelled in the background: say so, and pick the label up
+      // for this card when it arrives, unless the learner has already started answering.
+      if (state.tagging) {
+        stage.append(el('p', 'cr-muted cr-trainer-tagging', 'Adding grammar tags (who, gender, number) to your words. Cards show them as soon as they are ready.'));
+        setTimeout(() => { if (ps.aborted || revealed || stage.querySelector('input.cr-typed')?.value) return; ctx.call('next-card', within).then(next => { if (!ps.aborted && !revealed && !stage.querySelector('input.cr-typed')?.value) render(next); }).catch(() => {}); }, 4000);
+      }
       const card = state.card, box = el('div', 'cr-card'); stage.append(box);
       box.setAttribute('data-plugin-initial-focus', ''); box.tabIndex = -1;
       const tag = el('div', 'cr-card-tag'); tag.append(el('span', '', MODE_LABEL[card.mode]), ...(card.isNew ? [el('span', 'cr-new', 'new')] : [])); box.append(tag);

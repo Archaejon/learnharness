@@ -184,6 +184,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
       pending.push(lesson.id);
     }
     if (pending.length) change(state => { const now = Date.now(); for (const id of pending) collect(state, id, now); });
+    autoTag(scope.courseId);
   }
 
   function describe(state, item, now) {
@@ -254,6 +255,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
   });
 
   // ── grammar tags for words that were collected without one ────────────────
+  let startTags = null;
   const untagged = (state, courseId) => Object.values(state.items).filter(i => i.courseId === courseId && i.kind === 'vocab' && i.fields?.term && !i.fields.form && !i.formChecked && !i.sentence);
   function settleTags(courseId, requestId, task) {
     try {
@@ -269,6 +271,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
         }
         delete c.tagging;
       });
+      if (task.status === 'succeeded') autoTag(courseId); // more than one batch of words: carry on
     } catch (error) { console.error('[courses] could not save grammar tags:', error); }
   }
   function watchTags(courseId, requestId, taskId) {
@@ -290,8 +293,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
       else if (TERMINAL.includes(task.status)) settleTags(c.id, job.requestId, task);
       else watchTags(c.id, job.requestId, task.id);
     }
-    register('tag-words', async input => {
-      const courseId = scopeFor(input).courseId;
+    startTags = async courseId => {
       const model = await resolveModel(store.get().settings);
       const s = store.get(), c = domain.course(s, courseId);
       if (c.tagging?.status === 'working') return { started: false };
@@ -309,7 +311,23 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
         throw error;
       }
       return { started: true, count: batch.length };
-    });
+    };
+    register('tag-words', input => startTags(scopeFor(input).courseId));
+  }
+  /** Tag a course's untagged words without being asked, so a card can say which form it wants. One model call per
+   * batch. A failed run is not retried here: the Words page shows the error and a button. */
+  function autoTag(courseId) {
+    if (!startTags || isDisposed?.()) return false;
+    const s = store.get(), ids = courseId ? [courseId] : s.courses.filter(c => !c.archived).map(c => c.id);
+    let working = false;
+    for (const id of ids) {
+      const c = s.courses.find(x => x.id === id); if (!c) continue;
+      if (c.tagging?.status === 'working') { working = true; continue; }
+      if (c.tagging || !untagged(s, id).length) continue;
+      working = true;
+      startTags(id).catch(() => {}); // no planning model yet, or it could not start: the Words page says why
+    }
+    return working;
   }
   // Go through a scope's items once, without touching the schedule.
   register('practice-cards', input => {
@@ -317,7 +335,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
     return { cards: trainer.scopeItems(s, scope).sort((a, b) => a.createdAt - b.createdAt).map(item => trainer.buildCard(s, item, now)) };
   });
 
-  return { collect, absorb, refresh, describe, summary, scopeFor };
+  return { collect, absorb, refresh, describe, summary, scopeFor, autoTag };
 }
 
 module.exports = { createWords, wordsInRecord, sentencesInRecord, fenceWords, fenceSentence };

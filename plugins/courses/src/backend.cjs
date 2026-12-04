@@ -708,7 +708,7 @@ function activate(ctx) {
     const items = Object.values(s.items).filter(i => i.unitId === unit.id && !i.suspended && trainer.inKinds(i, input.kinds)).sort((a, b) => (order.get(a.lessonId) ?? 99) - (order.get(b.lessonId) ?? 99) || a.createdAt - b.createdAt);
     return { courseTitle: c.title, unitTitle: unit.title, cards: items.map(item => trainer.buildCard(s, item, now)) };
   });
-  register('next-card', input => { const now = Date.now(), s = store.get(), scope = scopeOf(input); return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now) }; });
+  register('next-card', input => { const scope = scopeOf(input), tagging = scope?.kinds === 'concepts' ? false : !!wordBook?.autoTag(scope?.courseId ?? null); const now = Date.now(), s = store.get(); return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now), tagging }; });
   const rateReceipts = new Map(); // a retried rating must not be applied twice
   register('rate-card', input => {
     if (typeof input.requestId !== 'string' || !input.requestId) fail('Missing request ID.');

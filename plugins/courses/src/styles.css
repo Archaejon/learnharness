@@ -350,6 +350,7 @@
 .cr-root .cr-strength > i { width: 9px; height: 5px; border-radius: 2px; background: var(--muted, #8883); }
 .cr-root .cr-strength > .cr-strength-on { background: var(--cr-green); }
 .cr-root .cr-rail .cr-stages { margin: 8px 0 12px; }
+.cr-root .cr-trainer-tagging { margin: 0 0 8px; text-align: center; font-size: 12.5px; }
 .cr-root .cr-trainer-feedback { min-height: 1.5em; margin: 0 0 6px; text-align: center; font-size: 12.5px; }
 .cr-root .cr-round { margin-top: 12px; }
 .cr-root .cr-round-line { margin: 2px 0; font-size: 13px; color: var(--muted-foreground, #888); }
