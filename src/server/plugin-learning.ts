@@ -32,6 +32,14 @@ export function createPluginLearningData(deps: PluginLearningDeps): PluginLearni
 			if (typeof id !== "string" || !/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid learning session id");
 			return deps.chatStore.getChat(id);
 		},
+		setSessionRegion: (id, region) => {
+			if (typeof id !== "string" || !/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid learning session id");
+			if (region === null) { deps.chatStore.setChatRegion(id, null); return; }
+			if (!region || typeof region.id !== "string" || !/^[A-Za-z0-9_.:-]{1,80}$/.test(region.id)) throw new Error("Invalid region id");
+			const label = typeof region.label === "string" ? region.label.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+			if (!label) throw new Error("A region needs a label");
+			deps.chatStore.setChatRegion(id, { id: region.id, label });
+		},
 		graph: () => graphSnapshot({ chatStore: deps.chatStore, graphStore: deps.graphStore }),
 		readGraphFile: (name) => {
 			if (!Object.hasOwn(readers, name)) throw new Error("Unknown learning-data file");

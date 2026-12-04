@@ -155,3 +155,18 @@ test('a sentence card is drawn from its blocks and carries who is addressed', ()
   assert.match(card.sentence.source, /tags: speaking to a group/);
   assert.equal(card.sentence.meta, 'lang=ar-SY');
 });
+
+test('a course\'s sessions share one knowledge-graph region named after the course', async t => {
+  const { host, course } = await courseWithPlan(t);
+  const calls = [];
+  host.ctx.learning.setSessionRegion = (id, region) => { calls.push([id, region]); const s = host.sessions.find(x => x.id === id); if (s) { if (region) s.region = region; else delete s.region; } };
+  await startLesson(host, course.modules[0].units[0].lessons[0].id, 'chat_r1');
+  await new Promise(resolve => setTimeout(resolve, 600));
+  const region = { id: `course:${course.id}`, label: course.title };
+  assert.deepEqual(calls.filter(c => c[0] === 'chat_r1'), [['chat_r1', region]]);
+  assert.deepEqual(calls.find(c => c[0] === 'chat_intake')?.[1], region, 'the setup session belongs to the course too');
+  const before = calls.length;
+  await host.call('save-settings', { newPerDay: 5 });
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(calls.length, before, 'nothing is rewritten when the regions already match');
+});

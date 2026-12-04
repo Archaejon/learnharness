@@ -76,6 +76,10 @@ export interface PluginLearningData {
 	/** Read a complete saved native session, or null when absent. Invalid IDs throw.
 	 * Transcripts preserve learner answers/thinking not represented by the graph. */
 	getSession(id: string): ChatRecord | null;
+	/** Put a session in a shared knowledge-graph region (sessions with the same
+	 * region id draw as one region under its label), or pass null to give it its
+	 * own region again. The only write this facade makes. */
+	setSessionRegion(id: string, region: { id: string; label: string } | null): void;
 	/** Read the current graph projection and raw records, without a second query
 	 * language. This is not a complete learner-response transcript. */
 	graph(): GraphSnapshot;

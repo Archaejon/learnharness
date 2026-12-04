@@ -35,6 +35,10 @@ export interface ChatRecord {
 	 *  that started it) is its home. It is still a normal session everywhere
 	 *  else: openable by URL, a graph source, searchable from that screen. */
 	unlisted?: true;
+	/** Which region of the knowledge graph this session's propositions belong
+	 *  to, when it is not a region of its own: sessions sharing a region id
+	 *  (a course's lessons) draw as one region under this label. */
+	region?: SessionRegion;
 	/** The session's plan tree, written by the native plan tools. */
 	tree?: PlanTree;
 	/** Append-only usage log, separate from message history: one entry per billed
@@ -297,6 +301,12 @@ export interface PlanBlockData {
  * Phase and pending-input flags derive from native transcript events.
  * Live turn/compaction state is added separately in ChatListItem, not
  * inferred from the saved record. */
+/** A graph region shared by several sessions. */
+export interface SessionRegion {
+	id: string;
+	label: string;
+}
+
 export interface ChatSummary {
 	id: string;
 	title: string;
@@ -306,6 +316,8 @@ export interface ChatSummary {
 	kind: ChatKind;
 	/** See ChatRecord.unlisted. */
 	unlisted?: true;
+	/** See ChatRecord.region. */
+	region?: SessionRegion;
 	messageCount: number;
 	/** Transcript-derived phase: probe ends at successful probe_done completion;
 	 * plan ends at the first node-tagged teaching question call, not its answer. */

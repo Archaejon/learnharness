@@ -204,6 +204,17 @@ function renameChat(id: string, title: string): ChatRecord {
 	return record;
 }
 
+/** Put the session in a shared graph region, or back in its own (null). */
+function setChatRegion(id: string, region: { id: string; label: string } | null): ChatRecord {
+	const record = getChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	if (region) record.region = { id: region.id, label: region.label };
+	else delete record.region;
+	writeChat(record);
+	emit("chats-changed", {});
+	return record;
+}
+
 /** Delete the session record file entirely (session-deletion wave 6,
  *  owner 2026-09-22). False when the id is unknown — the route turns that
  *  into a 404. The record's graph traces and jobs are the route's
@@ -253,6 +264,7 @@ export const chatStore: ChatStore = {
 	saveTree,
 	saveSettings,
 	renameChat,
+	setChatRegion,
 	deleteChat,
 	appendTurnUsage,
 	appendExtractionUsage,

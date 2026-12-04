@@ -66,7 +66,7 @@ import type {
 } from "./contracts.ts";
 import { MIN_CLUSTER_SIZE } from "./clusters.ts";
 import { formatChainLine } from "./chains.ts";
-import { attachImpToCommunities, birthSessionOf, birthSessionPartition } from "./session-clusters.ts";
+import { attachImpToCommunities, birthSessionOf, birthSessionPartition, sessionGrouping } from "./session-clusters.ts";
 import { sourceFileLabel } from "./source-label.ts";
 import type { ChatStore, GraphStore } from "./ports.ts";
 
@@ -536,6 +536,7 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 		for (const id of chats) sourceIds.add(id);
 	}
 	const sessions: Record<string, string> = {};
+	const regional: { id: string; region?: { id: string; label: string } }[] = [];
 	const fileSources: Record<string, string> = {};
 	// One read of the sources map per snapshot: readSources() re-reads and
 	// re-parses sources.json on every call.
@@ -544,6 +545,7 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 		const chat = deps.chatStore.getChat(id);
 		if (chat) {
 			sessions[id] = chat.title;
+			if (chat.region) regional.push({ id, region: chat.region });
 			continue;
 		}
 		const filePath = sourcePaths.get(id);
@@ -566,7 +568,10 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	// but renders unlabeled — honest, never guessed.
 	// PROPOSITIONS ONLY (owner, 2026-09-30): derived implication nodes
 	// never partition — the stored world clusters, its image follows.
-	const communities = birthSessionPartition(graph.nodes);
+	// Sessions that share a region (a course's lessons) draw as ONE region
+	// under the region's label instead of one small region per lesson.
+	const grouping = sessionGrouping(regional);
+	const communities = birthSessionPartition(graph.nodes, grouping.groupOf);
 	const clusters: Cluster[] = communities
 		.filter((community) => community.members.length >= MIN_CLUSTER_SIZE)
 		.map((community) => {
@@ -574,7 +579,7 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 			const file = fileSources[community.id];
 			return {
 				id: community.id,
-				label: sessions[community.id] ?? (file === undefined ? null : sourceNames[community.id] ?? sourceFileLabel(file)),
+				label: grouping.labels.get(community.id) ?? sessions[community.id] ?? (file === undefined ? null : sourceNames[community.id] ?? sourceFileLabel(file)),
 				members: community.members,
 			};
 		});
@@ -584,7 +589,7 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	// never resurrects a hull (the filter counts propositions). Both
 	// cluster-membership consumers — the sim's centroid pull and the
 	// canvas's region rasterization — read it through this one list.
-	attachImpToCommunities(clusters, graph.nodes, graph.chains);
+	attachImpToCommunities(clusters, graph.nodes, graph.chains, grouping.groupOf);
 
 	// Resting layout (Option A): the positions ledger, when the settle has
 	// ever run. Absent on a fresh graph — the view falls back to its own

@@ -150,3 +150,11 @@ Lesson planning and quiz writing are `ctx.workers` tasks on the strong slot by d
 - The fixed quiz does not use a model to grade open answers; they are self-marked against the model answer. Use the examiner session for model-judged practice.
 - Imported vocabulary needs a term and a meaning per entry.
 - Paged lessons (Settings → Appearance) are a separate host change; see [architecture](architecture.md).
+
+## One knowledge-graph region per course
+
+The knowledge graph draws a region per session that produced propositions, labelled with the session title. A course is many sessions (the one it grew from, its setup, every lesson, examiner sessions), so each lesson showed up as its own overlapping region titled "1.2.1 …".
+
+- Host: a session record can carry `region: { id, label }`. Sessions with the same region id cluster as one region under that label, in the snapshot and in the layout settle (`src/core/session-clusters.ts`, `sessionGrouping`). `ctx.learning.setSessionRegion(chatId, region | null)` sets it.
+- Courses: after any change and at start-up it gives every session bound to a course, and the session the course was converted from, the region `course:<id>` labelled with the course title, and clears regions of sessions whose course is gone.
+- Positions already saved are not recomputed at once; dots drift together as the graph next settles.

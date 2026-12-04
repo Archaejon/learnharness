@@ -34,6 +34,25 @@
  */
 import type { GraphChain, GraphNode } from "./contracts.ts";
 
+/** Sessions that share a region (a course's lessons) cluster as one: maps a
+ *  birth session id to its cluster id. The default keeps every session apart. */
+export type SessionGrouping = (sessionId: string) => string;
+const sameSession: SessionGrouping = (id) => id;
+/** Cluster ids of shared regions can never collide with a chat or source id. */
+export const regionClusterId = (regionId: string): string => `region:${regionId}`;
+/** The grouping the saved sessions define, with each shared region's label. */
+export function sessionGrouping(chats: ReadonlyArray<{ id: string; region?: { id: string; label: string } }>): { groupOf: SessionGrouping; labels: Map<string, string> } {
+	const group = new Map<string, string>();
+	const labels = new Map<string, string>();
+	for (const chat of chats) {
+		if (!chat.region) continue;
+		const id = regionClusterId(chat.region.id);
+		group.set(chat.id, id);
+		labels.set(id, chat.region.label);
+	}
+	return { groupOf: (id) => group.get(id) ?? id, labels };
+}
+
 /** One birth-session cluster: the session id + the SORTED member node
  *  ids born in it. The shape is deliberately the { members } contract
  *  the layout consumer takes; `id` rides along for consumers that need
@@ -58,14 +77,15 @@ export function birthSessionOf(node: Pick<GraphNode, "provenance">): string | nu
  * ties break by session id ascending). A node with no provenance is left
  * unclustered — it belongs to no session the graph can name.
  */
-export function birthSessionPartition(nodes: readonly GraphNode[]): BirthSessionCluster[] {
+export function birthSessionPartition(nodes: readonly GraphNode[], groupOf: SessionGrouping = sameSession): BirthSessionCluster[] {
 	const members = new Map<string, string[]>();
 	const seen = new Set<string>();
 	for (const node of nodes) {
 		if (seen.has(node.id)) continue;
 		seen.add(node.id);
-		const birth = birthSessionOf(node);
-		if (birth === null) continue;
+		const session = birthSessionOf(node);
+		if (session === null) continue;
+		const birth = groupOf(session);
 		const bucket = members.get(birth);
 		if (bucket) bucket.push(node.id);
 		else members.set(birth, [node.id]);
@@ -115,6 +135,7 @@ export function attachImpToCommunities(
 	communities: Array<{ id: string; members: string[] }>,
 	propositions: ReadonlyArray<Pick<GraphNode, "id" | "provenance">>,
 	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion" | "provenance">>,
+	groupOf: SessionGrouping = sameSession,
 ): void {
 	const birthById = new Map(propositions.map((node) => [node.id, birthSessionOf(node)]));
 	const live = new Set(propositions.map((node) => node.id));
@@ -122,7 +143,8 @@ export function attachImpToCommunities(
 		if (chain.premises.length < 2) continue;
 		if (!live.has(chain.conclusion) || !chain.premises.every((p) => live.has(p))) continue;
 		const key = impClusterKey(chain, (id) => birthById.get(id) ?? null);
-		const community = key === null ? undefined : communities.find((c) => c.id === key);
+		const home = key === null ? null : groupOf(key);
+		const community = home === null ? undefined : communities.find((c) => c.id === home);
 		if (!community) continue;
 		community.members.push(chain.id);
 	}

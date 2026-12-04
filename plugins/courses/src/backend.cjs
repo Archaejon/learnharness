@@ -124,7 +124,28 @@ function activate(ctx) {
   let disposed = false;
   const alive = () => { if (disposed || ctx.signal.aborted) fail('Courses is disabled.'); };
   const notify = () => { if (!disposed && !ctx.signal.aborted) { try { ctx.events.emit('changed'); } catch { /* notification only */ } } };
-  function change(update) { alive(); const result = store.change(update); notify(); return result; }
+  function change(update) { alive(); const result = store.change(update); notify(); scheduleRegions(); return result; }
+  // The knowledge graph draws one region per session. A course's sessions (the one it grew from,
+  // its setup, lessons and examiner sessions) share one region named after the course instead.
+  let regionTimer = null;
+  function syncRegions() {
+    regionTimer = null;
+    if (disposed || ctx.signal.aborted || typeof ctx.learning.setSessionRegion !== 'function') return;
+    try {
+      const s = store.get(), titles = new Map(s.courses.map(c => [c.id, c.title])), wanted = new Map();
+      for (const c of s.courses) if (c.sourceChatId) wanted.set(c.sourceChatId, c.id);
+      for (const [chatId, binding] of Object.entries(s.bindings)) if (titles.has(binding.courseId)) wanted.set(chatId, binding.courseId);
+      for (const session of ctx.learning.listSessions()) {
+        const courseId = wanted.get(session.id), current = session.region;
+        if (courseId) {
+          const region = { id: `course:${courseId}`, label: String(titles.get(courseId)).slice(0, 120) };
+          if (current?.id !== region.id || current?.label !== region.label) ctx.learning.setSessionRegion(session.id, region);
+        } else if (current?.id?.startsWith('course:')) ctx.learning.setSessionRegion(session.id, null);
+      }
+    } catch (error) { console.error('[courses] could not group sessions in the knowledge graph:', error); }
+  }
+  function scheduleRegions() { if (regionTimer === null && !disposed) { regionTimer = setTimeout(syncRegions, 400); regionTimer.unref?.(); } }
+  ctx.cleanup(() => { if (regionTimer !== null) clearTimeout(regionTimer); });
   ctx.cleanup(() => { disposed = true; for (const off of observers.values()) off(); observers.clear(); });
 
   // ── background work: unit plans and quizzes ──────────────────────────────
@@ -292,6 +313,7 @@ function activate(ctx) {
   ctx.cleanup(ctx.workers.register({ id: 'unit-quiz-v1', instructions: prompts.quizInstructions, resultSchema: prompts.quizSchema, validateResult: domain.validateQuiz }));
   reconcile();
   reconcileDesigns();
+  scheduleRegions();
 
   // ── session instructions and tools (only in sessions this plugin started) ──
   // Lessons mention audio only when a voice can actually speak the course's language.
