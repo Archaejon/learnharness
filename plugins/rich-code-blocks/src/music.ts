@@ -8,6 +8,8 @@ export interface MusicOptions {
   sound: Sound;
   /** Quarter notes per minute; overrides the tune's own Q: when given. */
   tempo?: number;
+  /** Ear training: only the player shows until the learner asks for the notation. */
+  hidden?: boolean;
 }
 export interface Note { /** Seconds from the start at the written tempo. */ start: number; duration: number; /** MIDI pitch, may be fractional for quarter tones. */ pitch: number; volume: number }
 export interface Score { notes: Note[]; seconds: number; bpm: number }
@@ -26,6 +28,7 @@ export function parseMusicOptions(meta: string): MusicOptions {
   let soundGiven = false;
   for (const part of meta.trim().split(/\s+/).filter(Boolean)) {
     const [key, value = ""] = part.split("=", 2) as [string, string?];
+    if (key === "hidden" && !value) { options.hidden = true; continue; }
     if (key === "tab") {
       if (value === "none" || value === "off") continue;
       const tuning = TUNINGS[value];
@@ -43,7 +46,7 @@ export function parseMusicOptions(meta: string): MusicOptions {
       const tempo = Number(value);
       if (!Number.isFinite(tempo) || tempo < 20 || tempo > 300) throw new Error("tempo must be between 20 and 300.");
       options.tempo = tempo;
-    } else throw new Error(`Unknown option "${key}". Options: tab=, capo=, sound=, tempo=.`);
+    } else throw new Error(`Unknown option "${key}". Options: tab=, capo=, sound=, tempo=, hidden.`);
   }
   return options;
 }

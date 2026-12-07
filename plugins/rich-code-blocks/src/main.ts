@@ -25,9 +25,10 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     current = next;
     for (const family of FAMILIES) {
       const unregister = renderers.get(family);
-      if (next[family] && !unregister) renderers.set(family, ctx.registerCodeBlock({
-        language: LANGUAGES[family], mount: (container, block) => rendering.mount(container, block),
-      }));
+      if (next[family] && !unregister) {
+        const registered = LANGUAGES[family].map(language => ctx.registerCodeBlock({ language, mount: (container, block) => rendering.mount(container, block) }));
+        renderers.set(family, () => registered.forEach(remove => remove()));
+      }
       else if (!next[family] && unregister) { unregister(); renderers.delete(family); }
     }
     if (!next.technicalDiagrams) rendering.stopTex();

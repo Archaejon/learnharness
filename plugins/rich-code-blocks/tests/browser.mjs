@@ -93,7 +93,7 @@ try {
   const render = (id, language, source, incomplete = false) => page.evaluate((...args) => host.render(...args), id, language, source, incomplete);
   assert.equal((await render("disabled", "smiles", "CCO")).raw, true);
   for (const family of ["chemicalStructures", "musicalNotation", "technicalDiagrams"]) await page.evaluate(family => host.enable(family), family);
-  assert.deepEqual(await page.evaluate(() => [...host.renders.keys()]), ["smiles", "abc", "tikz"]);
+  assert.deepEqual(await page.evaluate(() => [...host.renders.keys()]), ["smiles", "abc", "fretboard", "tikz"]);
   const incomplete = await render("incomplete", "tikz", "\\begin{", true);
   assert.equal(incomplete.source, "\\begin{"); assert.equal(incomplete.svg, false);
   assert.ok(!requests.some(url => /tex-worker|core.dump|tex.wasm/.test(url)), "Incomplete TeX must not start the worker.");

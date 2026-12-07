@@ -91,6 +91,10 @@ The **lesson brief** (course goal, learner profile, outline with position, this 
 
 Subject style is one of `language`, `text-study`, `maths-science` or `general`, chosen at intake. It only selects a paragraph of teaching advice and the kinds of review item to record; see `plugins/courses/src/prompts.cjs`, which holds every instruction and tool schema.
 
+## Music courses
+
+`music` is a course subject with its own teaching style (`SUBJECT_STYLE.music` in `prompts.cjs`): sound first, one loopable idea per block, listen → find → play in time → vary → recall, theory as the explanation of something just played, a practice plan at the end of each lesson, and self-rated attempts because the teacher cannot hear the learner. It relies on the Rich code blocks plugin's music blocks (`abc` with tab, tempo and a player, `abc hidden` for ear training, `fretboard` for chords and positions), which the learner switches on under Settings → Core plugins → Rich code blocks → Musical notation. Review items are `skill` (play from memory, with a block as the answer), `concept`, `pattern` and `fact`.
+
 ## Course chat: changing a course by talking to it
 
 Every active course has a **Change this course** button (later **Course chat**) in its rail and in Course options. It opens one teaching session per course, bound as `advisor`, in which the learner says what they want different and the agent edits the course (`plugins/courses/src/advisor.cjs`). The prober is told to step aside; the teacher gets a designer's brief and three tools:

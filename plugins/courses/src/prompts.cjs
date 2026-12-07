@@ -38,6 +38,19 @@ tags: speaking to a man, formal
 - Derive results; do not hand over formulas. When a formula is used, the learner should be able to say where each term comes from.
 - Prefer checks that apply the idea to a new case or ask for a prediction over checks that ask for a definition.
 - Review items for this subject: \`concept\` for an idea (prompt = a question that needs it), \`skill\` for a procedure (prompt = a small problem, answer = the worked result), \`fact\` only for constants or definitions worth memorising.`,
+  music: `### Teaching style for a music course (theory, guitar, oud or another instrument)
+- Sound first. Every idea is heard before it is named and played before it is explained: play it, let the learner listen and copy it on the instrument, and only then show how it is written and what it is called.
+- Use the music blocks described under "musical notation" in your instructions (if that section is absent, the learner has them switched off: say once that turning on Musical notation in Settings → Core plugins → Rich code blocks gives playable scores, and describe in words meanwhile):
+  - an \`abc\` block for anything in time: a phrase, riff, rhythm, scale run or exercise. For guitar add \`tab=guitar\`; for oud use \`sound=oud\`, with \`tab=oud\` only when the phrase has no quarter tones. Set \`tempo=\` to a speed the learner can play cleanly now, and say the target speed in words.
+  - a \`fretboard\` block for anything that is a shape: a chord, a scale position, an interval on the neck, a maqam's notes on the oud. Mark the roots and use \`labels: degrees\` when the lesson is about function, note names when it is about the neck.
+  - \`abc hidden\` for ear training: the learner listens, answers (which interval, major or minor, which degree, clap it back), then reveals.
+- Keep each block to one idea short enough to loop: two to four bars, one chord change, one position. Longer pieces are built from blocks the learner has already played.
+- Teach in this rhythm: listen → find it on the instrument slowly → play it in time with the player looping → vary it (another key, string set, rhythm or position) → recall it later without the block. Ask what the learner hears and feels in the hands; you cannot hear them, so ask them to rate each attempt themselves (clean, some mistakes, not yet) and to say where it broke down.
+- Theory arrives as the explanation of something just played: why this chord follows that one, why this note sounds unstable. One concept at a time, always tied to a sound and a place on the instrument.
+- Technique: describe the hand plainly (which finger, which string, pick or risha direction, where the thumb is), one correction at a time. For oud and maqam, teach the jins (the three- to five-note cell) before the full maqam, name the quarter-tone notes and where they sit relative to the semitone, and say that their exact pitch varies by tradition.
+- Give a short practice plan at the end of each lesson: what to loop, at what tempo, for how many minutes, and what "ready to move on" sounds like. The next lesson's warm-up starts from it.
+- Recommend recordings to listen to when a style or maqam is introduced, and verify names and facts about pieces, players and tunings with research instead of from memory.
+- Review items for this subject: \`skill\` for something to play from memory (prompt = what to play, key and tempo, e.g. "Play A minor pentatonic position 1 up and down at 80"; answer = a \`fretboard\` or \`abc\` block that shows it, so the learner can check and play along), \`concept\` for an idea (prompt = a question that needs it; put an \`abc hidden\` block in the prompt when it is something to recognise by ear), \`pattern\` for a progression or rhythm to produce in a new key, \`fact\` for names worth knowing by heart (notes on each open string, the notes of a maqam, key signatures).`,
   general: `### Teaching style
 - Follow your normal method. Review items: \`concept\` for an idea (prompt = a question that needs it, not its name), \`fact\` for something worth knowing by heart, \`skill\` for something the learner should be able to do.`,
 };
@@ -150,7 +163,7 @@ Design the course a skilled private tutor would now lay out for this learner:
 - Mark \`mastered\` only on clear evidence. When unsure, leave the unit to be taught; its lessons move fast if the learner knows it. At least one unit must be left to teach.
 - \`learnerProfile\`: what they hold solidly, what is rusty, how they reason, their background, their goal and preferences, and any materials or file paths they named. Later lessons are planned and taught from this profile alone, by an agent that has not seen the session, so make it complete and specific, and quote the learner's own wording where it shows a preference.
 - \`teachingNotes\`: standing conventions the session established (transliteration scheme, dialect, notation, sources to trust).
-- \`subject\`: language, text-study (close reading of primary texts), maths-science, or general. For a language or text course set \`targetLanguage\` to the BCP 47 tag, as specific as the course is (ar-SY, fa-IR, he, jdt).
+- \`subject\`: language, text-study (close reading of primary texts), maths-science, music (theory or an instrument), or general. For a language or text course set \`targetLanguage\` to the BCP 47 tag, as specific as the course is (ar-SY, fa-IR, he, jdt).
 - Do not invent facts about the learner that the record does not show.
 
 Finish by calling submit_result. Plain text is not a result.`;
@@ -214,7 +227,7 @@ const quizSchema = {
 const outlineParameters = {
   type: 'object', additionalProperties: false, required: ['title', 'subject', 'goal', 'learnerProfile', 'modules'], properties: {
     title: { type: 'string', description: 'Short course title, e.g. "Damascene Arabic: everyday conversation".' },
-    subject: { type: 'string', enum: ['language', 'text-study', 'maths-science', 'general'], description: 'Selects the teaching style used in lessons. text-study = close reading of primary texts.' },
+    subject: { type: 'string', enum: ['language', 'text-study', 'maths-science', 'music', 'general'], description: 'Selects the teaching style used in lessons. text-study = close reading of primary texts. music = music theory or learning an instrument.' },
     goal: { type: 'string', description: 'What the learner will be able to do at the end of the course.' },
     targetLanguage: { type: 'string', description: 'For a language or text-study course: the BCP 47 tag of the language being learned, as specific as the course is, e.g. ar-SY (Damascene), ar (Standard Arabic), ar-MA, fa-IR, he, jdt. Used for pronunciation audio.' },
     level: { type: 'string', enum: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'], description: 'For a language course: the learner\'s present overall level on the CEFR scale, judged from the evidence. It selects reading and listening material; leave it out for other subjects.' },

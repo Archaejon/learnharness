@@ -7,6 +7,7 @@ It turns higher-level notation into **static SVG**:
 | --- | --- | --- |
 | Chemical structures | `smiles` | One SMILES molecule |
 | Musical notation | `abc` | One complete ABC tune, with a player (play, speed, loop); optional guitar or oud tablature |
+| Musical notation | `fretboard` | A chord box or positions on a guitar or oud neck, playable |
 | Technical diagrams | `tikz` | TikZ, CircuitikZ, tikz-cd and PGFPlots |
 
 Enable the plugin in **Settings → Core plugins**, then enable only the families
@@ -106,6 +107,21 @@ Options go on the fence line after `abc`:
 - `tab=oud` adds a staff for the oud tuning C F A d g c' and plays with an oud sound.
 - `sound=guitar` or `sound=oud` picks the sound without a tab.
 - `tempo=80` sets quarter notes per minute, overriding `Q:`; with neither, playback is at 90.
+
+`hidden` on the fence line (`abc hidden`) shows only the player and a button that reveals the
+notation, for ear training.
+
+A `fretboard` block is lines of `name: value` (`src/fretboard.ts`):
+
+- `chord: x32010` draws an upright chord box, one entry per string from the lowest (`x` not played,
+  `0` open; separate entries with spaces when a fret has two digits), with optional `fingers:`.
+- `notes: 6:5 6:8 5:5 …` draws positions along the neck as `string:fret` (string 1 is the highest),
+  with optional `roots:` (highlighted), `frets: 5-8`, and `labels: names | degrees | fingers | none`.
+  A position can carry its own label: `6:5=1`.
+- `title:` and `instrument: guitar | dropd | dadgad | oud`. The oud is drawn fretless, positions on
+  the semitone places; `3:1.5` is a quarter tone.
+
+A chord is strummed and positions are played as a scale, up and back, with the same player.
 
 Under the score is a player: play/stop, a speed slider (40–150% of the written tempo) and loop.
 Sound is synthesised in the browser as a plucked string (`src/music.ts`): no samples, no network,

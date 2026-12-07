@@ -41,3 +41,48 @@ test("the plucked string plays the pitch it is asked for, quarter tones included
   assert.equal(note.length, 22050); assert.ok(note.every(Number.isFinite)); assert.ok(Math.max(...note) <= 1.01 && Math.max(...note) > 0.1);
   assert.equal(Math.abs(note[0]!), 0); assert.equal(Math.abs(note.at(-1)!), 0);
 });
+
+import { drawFretboard, fretboardScore, noteName, parseFretboard } from "../src/fretboard.ts";
+
+test("fretboard: a chord shape is read per string, drawn upright and strummed", () => {
+  const c = parseFretboard("title: C major\nchord: x32010\nfingers: x32010");
+  assert.equal(c.chord, true); assert.deepEqual(c.muted, [0]); assert.equal(c.labels, "fingers");
+  assert.deepEqual(c.dots.map(d => [d.string, d.fret, d.label]), [[1, 3, "3"], [2, 2, "2"], [3, 0, undefined], [4, 1, "1"], [5, 0, undefined]]);
+  assert.deepEqual([c.from, c.to], [1, 4]);
+  const score = fretboardScore(c);
+  assert.deepEqual(score.notes.map(n => n.pitch), [48, 52, 55, 60, 64], "C E G C E, lowest string first");
+  assert.ok(score.notes[1]!.start > score.notes[0]!.start);
+  const svg = drawFretboard(c);
+  assert.match(svg, /^<svg xmlns/); assert.match(svg, />C major</); assert.match(svg, />×</); assert.equal((svg.match(/<circle/g) ?? []).length, 5);
+  const barre = parseFretboard("chord: x 10 12 12 11 10");
+  assert.deepEqual([barre.from, barre.to], [10, 13]); assert.match(drawFretboard(barre), />10fr</);
+  assert.throws(() => parseFretboard("chord: x3201"), /needs 6 entries/);
+  assert.throws(() => parseFretboard("chord: xxxxxx"), /no sounding string/);
+});
+
+test("fretboard: positions with roots, note names or degrees, played as a scale", () => {
+  const board = parseFretboard("title: A minor pentatonic\nnotes: 6:5 6:8 5:5 5:7 4:5 4:7 3:5 3:7 2:5 2:8 1:5 1:8\nroots: 6:5 4:7 1:5\nlabels: degrees");
+  assert.equal(board.dots.length, 12); assert.equal(board.dots.filter(d => d.root).length, 3); assert.deepEqual([board.from, board.to], [5, 8]);
+  const svg = drawFretboard(board);
+  for (const degree of ["1", "♭3", "4", "5", "♭7"]) assert.ok(svg.includes(`>${degree}<`), degree);
+  assert.equal((svg.match(/#d97706/g) ?? []).length, 3, "roots are highlighted");
+  const score = fretboardScore(board);
+  assert.equal(score.notes[0]!.pitch, 45); assert.equal(Math.max(...score.notes.map(n => n.pitch)), 72);
+  assert.equal(score.notes.at(-1)!.pitch, 45, "up and back down");
+  assert.match(drawFretboard(parseFretboard("notes: 6:3 5:2 4:0")), />G<.*>B<|>B<.*>G</s);
+  assert.throws(() => parseFretboard("notes: 7:1"), /string 1 being the highest/);
+  assert.throws(() => parseFretboard("notes: 6:5\nlabels: degrees"), /needs "roots:"/);
+  assert.throws(() => parseFretboard("notes: 6:5\nroots: 5:5"), /not one of the positions/);
+  assert.throws(() => parseFretboard("chord: x32010\nnotes: 6:5"), /either "chord:"/);
+  assert.throws(() => parseFretboard("just some prose"), /name: value/);
+  assert.throws(() => parseFretboard("notes: 6:1 1:24"), /too many frets/);
+  assert.doesNotMatch(drawFretboard(parseFretboard('title: <script>alert(1)</script>\nnotes: 6:1')), /<script/);
+});
+
+test("fretboard: the oud is fretless and can hold a quarter tone", () => {
+  const rast = parseFretboard("instrument: oud\nnotes: 2:0 2:2 2:3.5 1:0\nroots: 2:0");
+  assert.equal(rast.instrument.sound, "oud");
+  assert.deepEqual(fretboardScore(rast).notes.slice(0, 4).map(n => n.pitch), [55, 57, 58.5, 60], "G A B half-flat C");
+  assert.match(drawFretboard(rast), /stroke-dasharray/);
+  assert.equal(noteName(58.5), "B½♭"); assert.equal(noteName(65.5), "F½♯"); assert.equal(noteName(64), "E");
+});

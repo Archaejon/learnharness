@@ -1,6 +1,6 @@
 export const FAMILIES = ["chemicalStructures", "musicalNotation", "technicalDiagrams"] as const;
 export type Family = typeof FAMILIES[number];
-export type Language = "smiles" | "abc" | "tikz";
+export type Language = "smiles" | "abc" | "fretboard" | "tikz";
 export interface Settings {
   version: 1;
   revision: number;
@@ -11,8 +11,8 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   version: 1, revision: 0, chemicalStructures: false, musicalNotation: false, technicalDiagrams: false,
 });
-export const LANGUAGES: Record<Family, Language> = {
-  chemicalStructures: "smiles", musicalNotation: "abc", technicalDiagrams: "tikz",
+export const LANGUAGES: Record<Family, readonly Language[]> = {
+  chemicalStructures: ["smiles"], musicalNotation: ["abc", "fretboard"], technicalDiagrams: ["tikz"],
 };
 export const LABELS: Record<Family, string> = {
   chemicalStructures: "Chemical structures", musicalNotation: "Musical notation", technicalDiagrams: "Technical diagrams",
@@ -24,6 +24,8 @@ export const INSTRUCTIONS: Record<Family, string> = {
     "Options go on the fence line after abc. tab=guitar adds a guitar tablature staff under the notes (also tab=dropd, tab=dadgad; capo=2 with a tab). tab=oud adds an oud staff in the tuning C F A d g c' and plays with an oud sound; sound=oud or sound=guitar chooses the sound without a tab. tempo=80 sets quarter notes per minute, overriding Q: in the tune. Example fence line: abc tab=guitar tempo=72",
     "Write guitar music where it sounds on the tab, one octave below the usual treble-clef guitar notation (the open low E string is E,). Keep each block short enough to practise as one idea: a scale, a riff, a phrase, a chord arpeggio. Chord symbols in quotes are drawn above the staff but not played.",
     "Quarter tones for maqam music are written with half accidentals, ^/ for half sharp and _/ for half flat (E half-flat is _/E), and are played at their true pitch. A tablature staff cannot show a quarter tone, so leave tab off for those phrases.",
+    "For ear training, add hidden to the fence line (abc hidden): the learner gets only the player and a button that reveals the notation, so they can listen, answer, then check.",
+    "For a chord shape or positions on the neck, use a fretboard fenced code block: lines of name: value. A chord: title: C major / chord: x32010 (one entry per string from the lowest; x = not played, 0 = open; separate with spaces when a fret has two digits) / optional fingers: x32010. A scale or pattern: title: A minor pentatonic / notes: 6:5 6:8 5:5 5:7 4:5 4:7 (string:fret, string 1 = the highest) / roots: 6:5 4:7 (highlighted) / optional frets: 5-8 and labels: names, degrees (counted from the roots), fingers or none. A position can carry its own label: 6:5=1. instrument: guitar (default), dropd, dadgad or oud; the oud has no frets, so its positions are semitone places and 3:1.5 is a quarter tone. The learner can play the diagram: a chord is strummed, positions are played as a scale.",
   ].join("\n\n"),
   technicalDiagrams: [
     "For static technical diagrams, use a tikz fenced code block containing one self-contained TeX document. These blocks support physics/free-body diagrams, geometry, circuit schematics (not simulation), commutative diagrams, and analytic function plots.",
@@ -34,7 +36,7 @@ export const INSTRUCTIONS: Record<Family, string> = {
     "Write explanations outside the block. Author notation, not raw SVG, JavaScript, or external resources.",
   ].join("\n\n"),
 };
-export const SOURCE_LIMITS: Record<Language, number> = { smiles: 2 * 1024, abc: 16 * 1024, tikz: 32 * 1024 };
+export const SOURCE_LIMITS: Record<Language, number> = { smiles: 2 * 1024, abc: 16 * 1024, fretboard: 2 * 1024, tikz: 32 * 1024 };
 export const SVG_LIMIT = 2 * 1024 * 1024;
 export const TEX_TIMEOUT_MS = 10_000;
 export const TEX_QUEUE_LIMIT = 16;

@@ -39,7 +39,7 @@ test("all-off registrations and accepted cross-window revisions alone control fa
   host.reconnect(); await flush();
   host.publish({ ...DEFAULT_SETTINGS, revision: 3, musicalNotation: true });
   host.calls[2]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 1, chemicalStructures: true }); await flush();
-  assert.deepEqual([...host.renderers.keys()], ["abc"], "An older reconnect snapshot cannot roll back accepted settings.");
+  assert.deepEqual([...host.renderers.keys()], ["abc", "fretboard"], "An older reconnect snapshot cannot roll back accepted settings.");
   dispose(); dispose(); assert.equal(host.renderers.size, 0); assert.equal(host.schema, undefined); assert.equal(host.notifications.size, 0); assert.equal(host.reconnects.size, 0);
 });
 
@@ -61,7 +61,7 @@ test("a reconnect during an earlier snapshot gets its own fresh read; disable fe
   const host = fixture(); const activation = host.activate(); await flush(); host.reconnect();
   host.calls[0]!.result.resolve(DEFAULT_SETTINGS); await activation; await flush();
   assert.equal(host.calls.length, 2); host.calls[1]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 1, musicalNotation: true }); await flush();
-  assert.deepEqual([...host.renderers.keys()], ["abc"]); host.cleanup();
+  assert.deepEqual([...host.renderers.keys()], ["abc", "fretboard"]); host.cleanup();
   const late = fixture(); const pending = late.activate(); await flush(); late.controller.abort(); late.cleanup();
   late.calls[0]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 1, chemicalStructures: true }); const dispose = await pending;
   assert.equal(late.renderers.size, 0); assert.equal(late.schema, undefined); dispose();

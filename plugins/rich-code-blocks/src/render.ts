@@ -3,6 +3,7 @@ import { CACHE_BYTES, CACHE_ENTRIES, LABELS, checkSource, checkSvgSize, type Lan
 import { sanitizeSvg } from "./svg.ts";
 import { TexRunner } from "./tex-runner.ts";
 import { Player, parseMusicOptions, type MusicOptions, type Note, type Score } from "./music.ts";
+import { drawFretboard, fretboardScore, fretboardSound, parseFretboard } from "./fretboard.ts";
 
 export class RenderCache {
   private entries = new Map<string, { svg: string; bytes: number }>();
@@ -100,7 +101,7 @@ function scoreOf(tune: AudibleTune, options: MusicOptions, written: boolean): Sc
 }
 
 /** Play/stop, speed and loop under a score. */
-function controls(root: HTMLElement, score: Score, options: MusicOptions, signal: AbortSignal): void {
+function controls(root: HTMLElement, score: Score, options: MusicOptions, signal: AbortSignal, picture?: SVGSVGElement): void {
   if (!score.notes.length) return;
   const bar = document.createElement("div"); bar.className = "rich-code-blocks-player";
   bar.dataset.notes = String(score.notes.length); bar.dataset.seconds = score.seconds.toFixed(2); bar.dataset.quarterTones = String(score.notes.filter(note => !Number.isInteger(note.pitch)).length);
@@ -112,7 +113,7 @@ function controls(root: HTMLElement, score: Score, options: MusicOptions, signal
   const problem = document.createElement("span"); problem.setAttribute("role", "alert");
   const rate = () => Number(speed.value) / 100;
   const player = new Player(score, options.sound, () => { play.textContent = player.playing ? "■ Stop" : "▶ Play"; play.setAttribute("aria-pressed", String(player.playing)); });
-  const showTempo = () => { tempo.textContent = `${Math.round(score.bpm * rate())} bpm`; };
+  const showTempo = () => { tempo.textContent = score.bpm ? `${Math.round(score.bpm * rate())} bpm` : `${speed.value}%`; };
   const start = () => { problem.textContent = ""; player.play(rate(), () => loop.checked).catch(error => { player.stop(); problem.textContent = error instanceof Error ? error.message : "Could not play."; }); };
   play.textContent = "▶ Play"; play.setAttribute("aria-pressed", "false"); showTempo();
   play.addEventListener("click", () => { if (player.playing) player.stop(); else start(); }, { signal });
@@ -120,7 +121,15 @@ function controls(root: HTMLElement, score: Score, options: MusicOptions, signal
   speed.addEventListener("change", () => { if (player.playing) start(); }, { signal });
   signal.addEventListener("abort", () => player.dispose(), { once: true });
   const sound = document.createElement("span"); sound.className = "rich-code-blocks-player-tempo"; sound.textContent = options.sound === "oud" ? "oud" : "guitar";
-  bar.append(play, speed, tempo, loopLabel, sound, problem); root.append(bar);
+  bar.append(play, speed, tempo, loopLabel, sound);
+  if (options.hidden && picture) {
+    // Listen first: the notation stays out of sight until asked for.
+    picture.style.display = "none";
+    const reveal = document.createElement("button"); reveal.type = "button"; reveal.textContent = "Show notation";
+    reveal.addEventListener("click", () => { const shown = picture.style.display !== "none"; picture.style.display = shown ? "none" : ""; reveal.textContent = shown ? "Show notation" : "Hide notation"; }, { signal });
+    bar.append(reveal);
+  }
+  bar.append(problem); root.append(bar);
 }
 
 export class RenderService {
@@ -154,12 +163,13 @@ export class RenderService {
     try {
       const language = block.language as Language;
       checkSource(language, block.source);
-      const music = language === "abc" ? parseMusicOptions(block.meta ?? "") : undefined;
+      let music = language === "abc" ? parseMusicOptions(block.meta ?? "") : undefined;
       const key = language + "\0" + (block.meta ?? "") + "\0" + block.source;
       let output = this.cache.get(key), score = this.scores.get(key);
-      if (!output || (language === "abc" && !score)) {
+      if (!output || ((language === "abc" || language === "fretboard") && !score)) {
         if (language === "smiles") output = await smiles(block.source, controller.signal);
         else if (language === "abc") { const drawn = await abc(block.source, music!, controller.signal); output = drawn.svg; score = drawn.score; }
+        else if (language === "fretboard") { const board = parseFretboard(block.source); output = drawFretboard(board); score = fretboardScore(board); }
         else if (language === "tikz") {
           this.tex ??= new TexRunner(new URL("./assets/tex-worker.js", import.meta.url), new URL("./assets/tex/", import.meta.url));
           output = await this.tex.render(block.source, controller.signal);
@@ -167,13 +177,14 @@ export class RenderService {
       }
       if (this.disposed || controller.signal.aborted) { dispose(); return dispose; }
       checkSvgSize(output);
-      const label = language === "smiles" ? LABELS.chemicalStructures : language === "abc" ? LABELS.musicalNotation : LABELS.technicalDiagrams;
+      if (language === "fretboard") music = { sound: fretboardSound(parseFretboard(block.source)) };
+      const label = language === "smiles" ? LABELS.chemicalStructures : language === "abc" || language === "fretboard" ? LABELS.musicalNotation : LABELS.technicalDiagrams;
       const safe = sanitizeSvg(output, label, language);
       this.cache.set(key, output);
       if (score) { this.scores.delete(key); this.scores.set(key, score); if (this.scores.size > CACHE_ENTRIES) this.scores.delete(this.scores.keys().next().value!); }
       root.classList.add("rich-code-blocks--rendered");
       root.replaceChildren(safe);
-      if (score && music) controls(root, score, music, controller.signal);
+      if (score && music) controls(root, score, music, controller.signal, safe);
       return dispose;
     } catch (error) {
       const wasAborted = controller.signal.aborted;

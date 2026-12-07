@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const scheduler = require('./scheduler.cjs');
 const { normalizeAnswer } = require('./answers.cjs');
 
-const SUBJECTS = ['language', 'text-study', 'maths-science', 'general'];
+const SUBJECTS = ['language', 'text-study', 'maths-science', 'music', 'general'];
 const ITEM_KINDS = ['vocab', 'pattern', 'concept', 'fact', 'skill'];
 const OUTCOMES = ['secure', 'shaky', 'missed'];
 const RATINGS = { again: 1, hard: 2, good: 3, easy: 4 };
