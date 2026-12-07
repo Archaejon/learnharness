@@ -30,3 +30,17 @@
 .rich-code-blocks--rendered[data-language="tikz"] > svg {
   max-width: none;
 }
+
+/* The score may be wider than the column; the player stays put under it. */
+.rich-code-blocks-player {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  position: sticky; left: 0; margin-top: 8px; font-size: 13px;
+}
+.rich-code-blocks-player > button {
+  padding: 4px 12px; border: 1px solid var(--border, #8886); border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer; min-width: 5.5em;
+}
+.rich-code-blocks-player > button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.rich-code-blocks-player > input[type="range"] { width: 120px; }
+.rich-code-blocks-player-tempo { opacity: 0.7; min-width: 4.5em; }
+.rich-code-blocks-player > [role="alert"] { color: #d33; }

@@ -38,7 +38,8 @@ global exports from its pinned ES module. The module export is used directly;
 the original dependency on disk is unchanged and the exact patch is asserted.
 
 The build bundles only abcjs's visual entry, `src/api/abc_tunebook_svg.js`, rather
-than audio/synth/editor APIs. It omits that module's two top-level viewport
+than the sample-based synth and editor APIs (the tune's own note sequencer is used to
+feed this plugin's plucked-string playback). It omits that module's two top-level viewport
 resize/orientation listeners; the plugin never uses its viewport mode. The exact
 pinned-source replacement is asserted by the build so an upgrade cannot silently
 retain those activation-independent global side effects. The dependency on disk

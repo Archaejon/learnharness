@@ -19,7 +19,12 @@ export const LABELS: Record<Family, string> = {
 };
 export const INSTRUCTIONS: Record<Family, string> = {
   chemicalStructures: "For chemical structures, use a smiles fenced code block containing one SMILES molecule. Write explanations outside the block; do not author raw SVG.",
-  musicalNotation: "For musical notation, use an abc fenced code block containing one complete ABC tune with X:, M:, L: and K: headers. It renders a static score, not audio; do not author raw SVG.",
+  musicalNotation: [
+    "For musical notation, use an abc fenced code block containing one complete ABC tune with X:, M:, L: and K: headers. It renders the score with a player under it: the learner can play it, slow it down or speed it up, and loop it. Do not author raw SVG.",
+    "Options go on the fence line after abc. tab=guitar adds a guitar tablature staff under the notes (also tab=dropd, tab=dadgad; capo=2 with a tab). tab=oud adds an oud staff in the tuning C F A d g c' and plays with an oud sound; sound=oud or sound=guitar chooses the sound without a tab. tempo=80 sets quarter notes per minute, overriding Q: in the tune. Example fence line: abc tab=guitar tempo=72",
+    "Write guitar music where it sounds on the tab, one octave below the usual treble-clef guitar notation (the open low E string is E,). Keep each block short enough to practise as one idea: a scale, a riff, a phrase, a chord arpeggio. Chord symbols in quotes are drawn above the staff but not played.",
+    "Quarter tones for maqam music are written with half accidentals, ^/ for half sharp and _/ for half flat (E half-flat is _/E), and are played at their true pitch. A tablature staff cannot show a quarter tone, so leave tab off for those phrases.",
+  ].join("\n\n"),
   technicalDiagrams: [
     "For static technical diagrams, use a tikz fenced code block containing one self-contained TeX document. These blocks support physics/free-body diagrams, geometry, circuit schematics (not simulation), commutative diagrams, and analytic function plots.",
     "Every block is compiled independently. Put all required package and library declarations before \\begin{document}, then the diagram, then \\end{document}. The engine supplies the standalone document class: never include \\documentclass or \\documentstyle, and never rely on declarations from another block.",

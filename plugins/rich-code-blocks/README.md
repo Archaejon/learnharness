@@ -6,7 +6,7 @@ It turns higher-level notation into **static SVG**:
 | Initially-off setting | Fence | Content |
 | --- | --- | --- |
 | Chemical structures | `smiles` | One SMILES molecule |
-| Musical notation | `abc` | One complete ABC tune; no audio |
+| Musical notation | `abc` | One complete ABC tune, with a player (play, speed, loop); optional guitar or oud tablature |
 | Technical diagrams | `tikz` | TikZ, CircuitikZ, tikz-cd and PGFPlots |
 
 Enable the plugin in **Settings → Core plugins**, then enable only the families
@@ -16,7 +16,7 @@ the probing phase at the start
 of a teaching session. Disabling a family restores ordinary readable
 code fences. Prompt changes apply to future turns, not an already-running model
 request. There are no subarea toggles, per-family prompt editors, simulations,
-interactive circuits, playback, raw-SVG input or custom drawing toolbars.
+interactive circuits, raw-SVG input or custom drawing toolbars.
 
 ## Transparent appearance
 
@@ -99,6 +99,19 @@ CC(=O)Oc1ccccc1C(=O)O
 ````
 
 Musical score:
+
+Options go on the fence line after `abc`:
+
+- `tab=guitar` (also `dropd`, `dadgad`) adds a guitar tablature staff; `capo=2` moves it.
+- `tab=oud` adds a staff for the oud tuning C F A d g c' and plays with an oud sound.
+- `sound=guitar` or `sound=oud` picks the sound without a tab.
+- `tempo=80` sets quarter notes per minute, overriding `Q:`; with neither, playback is at 90.
+
+Under the score is a player: play/stop, a speed slider (40–150% of the written tempo) and loop.
+Sound is synthesised in the browser as a plucked string (`src/music.ts`): no samples, no network,
+and quarter tones written `_/E` or `^/F` play at their true pitch. Chord symbols are drawn but not
+played. A tablature staff marks a quarter tone but cannot place it exactly.
+
 
 ````markdown
 ```abc
