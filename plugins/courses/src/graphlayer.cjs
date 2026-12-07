@@ -14,8 +14,11 @@ const clip = (text, max) => domain.clip(text, max);
 function buildLayer(state, { busy = '' } = {}) {
   const sessions = {}, nodes = [];
   let active = 0;
+  const shown = c => !c.archived && c.status !== 'list' && (c.modules ?? []).length;
+  // Every unit that will be on the layer, so links may cross from one course to another.
+  const unitIds = new Set(); for (const c of state.courses) if (shown(c)) for (const { unit } of domain.units(c)) unitIds.add(unit.id);
   for (const c of state.courses) {
-    if (c.archived || c.status === 'list' || !(c.modules ?? []).length) continue;
+    if (!shown(c)) continue;
     active++;
     const region = { id: `course:${c.id}`, label: clip(c.title, 120) };
     const next = domain.nextAction(c);
@@ -27,7 +30,8 @@ function buildLayer(state, { busy = '' } = {}) {
       nodes.push({
         id: u.id, label: clip(u.title, 120), state: state_, region, href: HOME, hrefLabel: 'Open in Courses',
         detail: [`${c.title} · Unit ${pos.moduleIndex}.${pos.unitIndex} (${m.title})`, u.summary || null, ...(u.objectives ?? []).map(o => `- ${o}`)].filter(Boolean).join('\n\n').slice(0, 1900),
-        ...(previous ? { after: [previous] } : {}),
+        // What it builds on, where that has been worked out; otherwise the unit before it.
+        ...(Array.isArray(u.requires) ? (u.requires.some(id => unitIds.has(id)) ? { after: u.requires.filter(id => unitIds.has(id)) } : {}) : previous ? { after: [previous] } : {}),
       });
       previous = u.id;
       if (status === 'mastered') continue;
@@ -41,6 +45,8 @@ function buildLayer(state, { busy = '' } = {}) {
         const weak = done ? (l.outcome?.targets ?? []).filter(t => t.outcome !== 'secure').map(t => l.targets.find(x => x.id === t.targetId)?.label).filter(Boolean) : [];
         nodes.push({
           id: l.id, label: clip(l.title, 120), state: lessonState, region, href: HOME, hrefLabel: 'Open in Courses', after: [before],
+          // A lesson that has been taught is tied to the statements it taught.
+          ...(typeof chatId === 'string' && /^[A-Za-z0-9_-]+$/.test(chatId) && l.status !== 'todo' ? { sessions: [chatId] } : {}),
           detail: [`${c.title} · ${u.title}`, l.goal || null, ...(l.targets ?? []).map(t => `- ${t.label}`), weak.length ? `Not secure yet: ${weak.join('; ')}` : null].filter(Boolean).join('\n\n').slice(0, 1900),
         });
         before = l.id;
@@ -58,9 +64,65 @@ function buildLayer(state, { busy = '' } = {}) {
   }
   return {
     sessions, nodes: nodes.slice(0, 4000),
-    actions: active ? [{ plugin: 'courses', operation: 'suggest-beyond', label: 'Look beyond my courses', hint: 'Ask a model for topics that adjoin what you are learning but are in none of your courses. Uses your planning model once.' }] : [],
+    actions: active ? [
+      { plugin: 'courses', operation: 'connect-courses', toggle: 'ahead', label: linked(state) ? 'Reconnect my courses' : 'Connect my courses', hint: 'Ask a model which units each unit builds on, within and across your courses, so the web shows what leads to what and not just the order of the outline. Uses your planning model once.' },
+      { plugin: 'courses', operation: 'suggest-beyond', toggle: 'beyond', label: 'Look beyond my courses', hint: 'Ask a model for topics that adjoin what you are learning but are in none of your courses. Uses your planning model once.' },
+    ] : [],
     ...(busy ? { status: busy } : {}),
   };
+}
+
+const linked = state => state.courses.some(c => !c.archived && (c.modules ?? []).some(m => m.units.some(u => Array.isArray(u.requires))));
+
+const connectInstructions = `You map what builds on what across a learner's courses.
+
+You are given every course with its units, each labelled like 2.5 (course 2, unit 5) with its objectives. For EACH unit, list the units it DIRECTLY builds on: the ones a learner must already hold for this unit to make sense.
+
+- Direct prerequisites only, at most 3 per unit. Do not list a prerequisite of a prerequisite.
+- A unit that starts a strand from nothing builds on no unit: give an empty list. Do not chain units merely because one comes after the other in the outline; many outlines run several strands side by side.
+- Look across courses. Where a unit in one course genuinely rests on, or is made much easier by, a unit in another (a shared script, shared roots or grammar between related languages, the same mathematics used in an engineering topic, the same theory behind two instruments), list that unit too. Only real dependence or strong transfer, never mere similarity of topic.
+- A unit never builds on itself or on a unit that builds on it.
+
+Answer with JSON only, no prose and no code fence, one entry per unit:
+{"units":[{"unit":"2.5","requires":["2.3","1.4"]}]}`;
+
+function connectPrompt(courses) {
+  return courses.map((c, i) => {
+    const lines = [`## Course ${i + 1}: ${c.title}`, `Goal: ${clip(c.goal, 400)}`];
+    [...domain.units(c)].forEach(({ unit }, n) => lines.push(`${i + 1}.${n + 1} ${unit.title}: ${clip((unit.objectives ?? []).join('; '), 260)}`));
+    return lines.join('\n');
+  }).join('\n\n');
+}
+/** Read the model's links leniently. Returns unit id → ids it builds on; drops
+ *  unknown labels, self-links and any link that would close a loop. */
+function parseLinks(text, courses) {
+  const start = text.indexOf('{'), end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('The model did not return the links. Try again.');
+  let parsed; try { parsed = JSON.parse(text.slice(start, end + 1)); } catch { throw new Error('The model returned links that could not be read. Try again.'); }
+  const byLabel = new Map();
+  courses.forEach((c, i) => [...domain.units(c)].forEach(({ unit }, n) => byLabel.set(`${i + 1}.${n + 1}`, unit.id)));
+  const label = value => String(value ?? '').trim().replace(/^[^0-9]*/, '').replace(/[^0-9.].*$/, '');
+  const out = new Map();
+  const reaches = (from, target, seen = new Set()) => { // does `from` already rest on `target`?
+    if (from === target) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return (out.get(from) ?? []).some(next => reaches(next, target, seen));
+  };
+  for (const entry of Array.isArray(parsed?.units) ? parsed.units : []) {
+    const id = byLabel.get(label(entry?.unit));
+    if (!id || out.has(id)) continue;
+    const requires = [];
+    out.set(id, requires);
+    for (const raw of Array.isArray(entry.requires) ? entry.requires : []) {
+      const needed = byLabel.get(label(raw));
+      if (!needed || needed === id || requires.includes(needed) || reaches(needed, id)) continue;
+      requires.push(needed);
+      if (requires.length === 3) break;
+    }
+  }
+  if (out.size < Math.ceil(byLabel.size / 2)) throw new Error('The model left most units out. Try again.');
+  return out;
 }
 
 const beyondInstructions = `You help a learner see what they do not know they do not know.
@@ -135,7 +197,32 @@ function createGraphLayer({ ctx, store, change, register, resolveModel, isDispos
       return { courses: found.size, topics: [...found.values()].reduce((n, t) => n + t.length, 0) };
     } finally { busy = ''; sync(); }
   });
+  register('connect-courses', async () => {
+    if (!available()) throw new Error('This version of the app has no learner layers.');
+    if (busy) throw new Error('Already working. This takes a minute or two.');
+    if (typeof ctx.inference?.complete !== 'function') throw new Error('Connecting your courses needs a model, which this version of the app does not offer to plugins.');
+    const courses = store.get().courses.filter(c => !c.archived && c.status !== 'list' && (c.modules ?? []).length).slice(0, 12);
+    if (!courses.length) throw new Error('There is no course with an outline yet.');
+    const model = await resolveModel(store.get().settings);
+    busy = 'Working out what builds on what…'; sync();
+    try {
+      const reply = await ctx.inference.complete({ model, context: { systemPrompt: connectInstructions, messages: [{ role: 'user', content: connectPrompt(courses), timestamp: Date.now() }] }, purpose: 'user', options: { maxTokens: 16000, timeoutMs: 420000 }, signal: ctx.signal });
+      if (reply?.stopReason === 'error' || reply?.stopReason === 'aborted') throw new Error(`The model did not answer${reply.errorMessage ? `: ${reply.errorMessage}` : '.'}`);
+      const text = (reply?.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('');
+      const links = parseLinks(text, courses);
+      busy = '';
+      let across = 0;
+      for (const c of courses) {
+        const own = new Set([...domain.units(c)].map(x => x.unit.id));
+        change(s => {
+          let course; try { course = domain.course(s, c.id); } catch { return; } // deleted meanwhile
+          for (const { unit } of domain.units(course)) if (links.has(unit.id)) { unit.requires = links.get(unit.id); across += unit.requires.filter(id => !own.has(id)).length; }
+        }, c.id);
+      }
+      return { units: links.size, across };
+    } finally { busy = ''; sync(); }
+  });
   return { sync };
 }
 
-module.exports = { createGraphLayer, buildLayer, parseBeyond, beyondPrompt, LAYER_ID };
+module.exports = { createGraphLayer, buildLayer, parseBeyond, beyondPrompt, parseLinks, connectPrompt, LAYER_ID };

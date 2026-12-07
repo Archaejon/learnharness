@@ -231,6 +231,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [GraphLayerAction](graph-layer.md#graphlayeraction) — `graph-layer`
 - [GraphLayerNode](graph-layer.md#graphlayernode) — `graph-layer`
 - [LayerState](graph-layer.md#layerstate) — `graph-layer`
+- [LayerToggles](graph-layer.md#layertoggles) — `graph-layer`
 - [LessonProgress](lesson-progress.md#lessonprogress) — `lesson-progress`
 - [LessonTopic](lesson-progress.md#lessontopic) — `lesson-progress`
 - [LessonTopicStatus](lesson-progress.md#lessontopicstatus) — `lesson-progress`
@@ -269,4 +270,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **143 public types**, **65 supporting declarations**, **953 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **143 public types**, **66 supporting declarations**, **958 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

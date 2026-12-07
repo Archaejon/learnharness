@@ -67,6 +67,19 @@ test("graph layer: switches add their own dots, arrows, regions and proposition 
 	assert.equal(base.clusters[0]!.members.length, 3, "the base snapshot is not mutated");
 });
 
+test("graph layer: a lesson dot is tied to where its session's reasoning starts", () => {
+	const lessons = sanitizeGraphLayer({ id: "courses", nodes: [
+		{ id: "l1", label: "Lesson one", state: "known", sessions: ["chat_1"] },
+		{ id: "l2", label: "Lesson two", state: "next", sessions: ["chat_none"] },
+	] });
+	const tied = augmentGraph(base, [lessons], { known: true, ahead: true, beyond: false });
+	// chat_1 taught n_a and n_b, and n_a leads to n_b: the tie goes to n_a alone.
+	assert.deepEqual(tied.snapshot.edges.slice(1), [{ from: "ln_courses_l1", to: "n_a" }]);
+	assert.deepEqual(tied.snapshot.logicalEdges, base.logicalEdges, "ties are drawn, never treated as reasoning");
+	assert.throws(() => sanitizeGraphLayer({ id: "a", nodes: [{ id: "n", label: "L", state: "known", sessions: ["../x"] }] }), /sessions/);
+	assert.equal(sanitizeGraphLayer({ id: "a", actions: [{ plugin: "p", operation: "o", label: "Go", toggle: "ahead" }] }).actions[0]!.toggle, "ahead");
+});
+
 test("graph layer: dots are seeded outside the taught part of their region, deterministically", () => {
 	const all = augmentGraph(base, [layer], { known: true, ahead: true, beyond: true });
 	const seed = () => { const p = new Map(Object.entries(base.positions!)); seedLayerPositions(all.snapshot, all.dots, p); return p; };

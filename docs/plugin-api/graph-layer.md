@@ -8,6 +8,7 @@
 - [GraphLayerAction](#graphlayeraction) — supporting declaration
 - [GraphLayerNode](#graphlayernode) — supporting declaration
 - [LayerState](#layerstate) — supporting declaration
+- [LayerToggles](#layertoggles) — supporting declaration
 
 ## GraphLayer
 
@@ -81,8 +82,11 @@ export interface GraphLayerAction {
     operation: string;
     label: string;
     hint?: string;
+    toggle?: keyof LayerToggles;
 }
 ```
+
+**Related types:** [LayerToggles](graph-layer.md#layertoggles).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -90,6 +94,7 @@ export interface GraphLayerAction {
 - [operation](#graphlayeraction-operation)
 - [label](#graphlayeraction-label)
 - [hint](#graphlayeraction-hint)
+- [toggle](#graphlayeraction-toggle)
 
 ### GraphLayerAction plugin
 
@@ -115,6 +120,14 @@ label: string;
 hint?: string;
 ```
 
+### GraphLayerAction toggle
+
+The switch that shows this button (default: beyond).
+
+```ts
+toggle?: keyof LayerToggles;
+```
+
 ## GraphLayerNode
 
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
@@ -130,6 +143,7 @@ export interface GraphLayerNode {
         label: string;
     };
     after?: string[];
+    sessions?: string[];
     href?: string;
     hrefLabel?: string;
 }
@@ -147,6 +161,7 @@ export interface GraphLayerNode {
 - [region.id](#graphlayernode-regionid)
 - [region.label](#graphlayernode-regionlabel)
 - [after](#graphlayernode-after)
+- [sessions](#graphlayernode-sessions)
 - [href](#graphlayernode-href)
 - [hrefLabel](#graphlayernode-hreflabel)
 
@@ -209,6 +224,15 @@ Ids of dots in this layer that this one follows; drawn as arrows into it.
 after?: string[];
 ```
 
+### GraphLayerNode sessions
+
+Sessions this dot stands for (a lesson's). The dot is tied to the
+statements those sessions taught, so it sits among them, not beside them.
+
+```ts
+sessions?: string[];
+```
+
 ### GraphLayerNode href
 
 An in-app path the card links to, e.g. a plugin view.
@@ -234,4 +258,48 @@ ahead  = not taught, planned      beyond = outside every plan
 
 ```ts
 export type LayerState = "known" | "before" | "shaky" | "next" | "ahead" | "beyond";
+```
+
+## LayerToggles
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+The three switches the viewer has. All off = the base graph.
+
+```ts
+export interface LayerToggles {
+    known: boolean;
+    ahead: boolean;
+    beyond: boolean;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [known](#layertoggles-known)
+- [ahead](#layertoggles-ahead)
+- [beyond](#layertoggles-beyond)
+
+### LayerToggles known
+
+What I know: known + before.
+
+```ts
+known: boolean;
+```
+
+### LayerToggles ahead
+
+What I don't know yet: shaky + next + ahead.
+
+```ts
+ahead: boolean;
+```
+
+### LayerToggles beyond
+
+What I don't know I don't know: beyond.
+
+```ts
+beyond: boolean;
 ```

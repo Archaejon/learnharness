@@ -36,7 +36,7 @@ test('the learner layer: outline dots by state, lesson sessions, and the look-be
   assert.deepEqual(node(first.lessons[0].id).after, [first.id]);
   assert.equal(node(first.lessons[1].id).state, 'ahead');
   assert.deepEqual(latest().sessions, {});
-  assert.deepEqual(latest().actions.map(a => a.operation), ['suggest-beyond']);
+  assert.deepEqual(latest().actions.map(a => [a.operation, a.toggle, a.label]), [['connect-courses', 'ahead', 'Connect my courses'], ['suggest-beyond', 'beyond', 'Look beyond my courses']]);
 
   // A unit marked as already known is "known before the course" and shows no lessons.
   await host.call('set-unit-mastered', { unitId: later.id, mastered: true });
@@ -55,6 +55,19 @@ test('the learner layer: outline dots by state, lesson sessions, and the look-be
   assert.equal(latest().status, undefined, 'the progress line is cleared');
   reply = { text: 'no json here' };
   await assert.rejects(host.call('suggest-beyond'), /did not return a list/);
+
+  // Connecting: the model's prerequisites replace "the unit before it"; loops and unknown labels are dropped.
+  const order = units.map(u => u.id);
+  reply = { text: '{"units":[{"unit":"1.1","requires":[]},{"unit":"1.2","requires":["1.1","1.2","9.9"]},{"unit":"Unit 1.3","requires":["1.1"]},{"unit":"1.1","requires":["1.3"]}]}' };
+  assert.deepEqual(await host.call('connect-courses'), { units: 3, across: 0 });
+  assert.match(reply.request.context.messages[0].content, /## Course 1: [\s\S]*\n1\.1 [^\n]+: /);
+  await wait(500);
+  assert.equal(node(order[0]).after, undefined, 'a unit that starts a strand hangs from nothing');
+  assert.deepEqual(node(order[1]).after, [order[0]]);
+  assert.deepEqual(node(order[2]).after, [order[0]], 'a strand of its own, not chained to the unit before');
+  assert.equal(latest().actions[0].label, 'Reconnect my courses');
+  reply = { text: '{"units":[{"unit":"1.1","requires":[]}]}' };
+  await assert.rejects(host.call('connect-courses'), /left most units out/);
 });
 
 test('the learner layer: a finished lesson is known when every target was secure, shaky otherwise', () => {
@@ -64,6 +77,7 @@ test('the learner layer: a finished lesson is known when every target was secure
   const layer = buildLayer(state, { busy: 'Working…' });
   assert.deepEqual(layer.sessions, { chat_l_a: 'known', chat_l_b: 'shaky' });
   assert.deepEqual(layer.nodes.map(n => [n.id, n.state]), [['u_1', 'next'], ['l_a', 'known'], ['l_b', 'shaky'], ['l_c', 'next']]);
+  assert.deepEqual(layer.nodes.map(n => n.sessions), [undefined, ['chat_l_a'], ['chat_l_b'], undefined], 'taught lessons are tied to their sessions');
   assert.match(layer.nodes[2].detail, /Not secure yet: target 1/);
   assert.equal(layer.status, 'Working…');
   assert.throws(() => parseBeyond('{"courses":[]}', state.courses), /nothing usable/);

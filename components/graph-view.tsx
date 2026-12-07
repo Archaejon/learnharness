@@ -190,6 +190,31 @@ const LAYER_SWITCHES: ReadonlyArray<{ key: keyof LayerToggles; label: string; hi
 	{ key: "beyond", label: "What I don't know I don't know", hint: "Faint dashed dots: topics outside every course" },
 ];
 
+/** Rest places for the layer dots the ledger does not hold: the graph's own
+ *  engine settles them among the taught statements (which stay exactly where
+ *  they are), pulled by their links and their region. Dots with nothing to
+ *  hold on to, in a region where nothing is taught, start from the seeded
+ *  winding. Deterministic for a given graph and layer. In place. */
+export function settleLayerDots(
+	view: Pick<GraphSnapshot, "nodes" | "edges" | "clusters">,
+	dots: ReadonlyMap<string, unknown>,
+	positions: Map<string, { x: number; y: number }>,
+): Map<string, { x: number; y: number }> {
+	const missing = [...dots.keys()].filter((id) => !positions.has(id));
+	if (missing.length === 0) return positions;
+	const fixed = new Map(positions);
+	if (fixed.size === 0) {
+		// Nothing taught anywhere: there is nothing to settle against.
+		seedLayerPositions(view, dots as ReadonlyMap<string, never>, positions);
+		const settled = incrementalLayout(view.nodes, view.edges, positions, { clusters: view.clusters, anchorRetention: 0.35 });
+		for (const [id, p] of settled) positions.set(id, p);
+		return positions;
+	}
+	const settled = incrementalLayout(view.nodes, view.edges, fixed, { clusters: view.clusters, anchorRetention: 1 });
+	for (const id of missing) { const p = settled.get(id); if (p) positions.set(id, p); }
+	return positions;
+}
+
 /** Seed positions for nodes the ledger doesn't know yet (hygiene,
  *  2026-09-23 fix wave): they used to fall through to a ?? 0 and dump
  *  at the origin. Place them on a deterministic ring around the known
@@ -1428,8 +1453,7 @@ export function GraphView({
 				// Hygiene (2026-09-23 fix wave): nodes the ledger doesn't know
 				// yet (raced mid-settle) get seeded ring positions instead of
 				// the old ?? 0 origin dump.
-				seedLayerPositions(view, dots, positions);
-				posRef.current = seedMissingNodePositions(view.nodes, positions);
+				posRef.current = seedMissingNodePositions(view.nodes, settleLayerDots(view, dots, positions));
 				return () => {
 					posRef.current = null;
 				};
@@ -1444,8 +1468,7 @@ export function GraphView({
 		const fresh = taught.length > 0
 			? incrementalLayout(taught, view.edges.filter((e) => !dots.has(e.from) && !dots.has(e.to)), new Map())
 			: new Map<string, { x: number; y: number }>();
-		seedLayerPositions(view, dots, fresh);
-		posRef.current = fresh;
+		posRef.current = settleLayerDots(view, dots, fresh);
 		return () => {
 			posRef.current = null;
 		};
@@ -1774,8 +1797,8 @@ export function GraphView({
 					changeSettings={changeSettings}
 					onOpenChains={() => setChainsOpen(true)}
 					layersAvailable={layers.length > 0}
-					layerActions={layerToggles.beyond ? layers.flatMap((layer) => layer.actions) : []}
-					layerStatus={(layerToggles.beyond ? layers.find((layer) => layer.status)?.status : undefined) || layerRunning}
+					layerActions={layers.flatMap((layer) => layer.actions).filter((action) => layerToggles[action.toggle ?? "beyond"])}
+					layerStatus={layers.find((layer) => layer.status)?.status || layerRunning}
 					layerNote={layerNote}
 					onLayerAction={(action) => { void runLayerAction(action); }}
 				/>

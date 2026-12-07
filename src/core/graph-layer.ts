@@ -49,6 +49,9 @@ export interface GraphLayerNode {
 	region?: { id: string; label: string };
 	/** Ids of dots in this layer that this one follows; drawn as arrows into it. */
 	after?: string[];
+	/** Sessions this dot stands for (a lesson's). The dot is tied to the
+	 *  statements those sessions taught, so it sits among them, not beside them. */
+	sessions?: string[];
 	/** An in-app path the card links to, e.g. a plugin view. */
 	href?: string;
 	hrefLabel?: string;
@@ -59,6 +62,8 @@ export interface GraphLayerAction {
 	operation: string;
 	label: string;
 	hint?: string;
+	/** The switch that shows this button (default: beyond). */
+	toggle?: keyof LayerToggles;
 }
 export interface GraphLayer {
 	/** The owner's key: one layer per id; setting it again replaces it. */
@@ -119,6 +124,10 @@ export function sanitizeGraphLayer(raw: unknown): GraphLayer {
 				if (!Array.isArray(n.after) || n.after.some((a) => typeof a !== "string" || !ID.test(a))) throw new Error("Invalid layer node order");
 				node.after = [...new Set(n.after as string[])].slice(0, 16);
 			}
+			if (n.sessions !== undefined) {
+				if (!Array.isArray(n.sessions) || n.sessions.some((a) => typeof a !== "string" || !/^[A-Za-z0-9_-]+$/.test(a))) throw new Error("Invalid layer node sessions");
+				node.sessions = [...new Set(n.sessions as string[])].slice(0, 8);
+			}
 			// In-app paths only: never a scheme, host or protocol-relative URL.
 			if (typeof n.href === "string" && /^\/(?!\/)[A-Za-z0-9_\-./?=&%]*$/.test(n.href)) {
 				node.href = n.href;
@@ -136,7 +145,8 @@ export function sanitizeGraphLayer(raw: unknown): GraphLayer {
 			const label = line(a.label, 40);
 			if (typeof a.plugin !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(a.plugin) || typeof a.operation !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(a.operation) || !label) throw new Error("Invalid layer action");
 			const hint = line(a.hint, 200);
-			actions.push({ plugin: a.plugin, operation: a.operation, label, ...(hint ? { hint } : {}) });
+			const toggle = a.toggle === "known" || a.toggle === "ahead" || a.toggle === "beyond" ? a.toggle : undefined;
+			actions.push({ plugin: a.plugin, operation: a.operation, label, ...(hint ? { hint } : {}), ...(toggle ? { toggle } : {}) });
 		}
 	}
 	const status = line(r.status, 160);
@@ -162,6 +172,8 @@ export interface AugmentedGraph {
 	dots: Map<string, LayerDot>;
 }
 
+/** A lesson dot is tied to at most this many of the statements it taught. */
+const LESSON_TIES = 6;
 const anyOn = (t: LayerToggles) => t.known || t.ahead || t.beyond;
 
 /** Overlay the switched-on parts of the layers on a snapshot. With every
@@ -194,6 +206,23 @@ export function augmentGraph(base: GraphSnapshot, layers: readonly GraphLayer[],
 	const nodes: GraphNode[] = [];
 	const edges: GraphEdge[] = [];
 	const joined = new Map<string, { label: string; members: string[] }>();
+	// Session → the statements it taught that nothing else it taught leads to:
+	// where its reasoning starts. A lesson's dot is tied to those, and the
+	// stored chains carry on from there.
+	const taughtBy = new Map<string, string[]>();
+	for (const node of base.propositions) for (const id of base.nodeSessions[node.id] ?? []) {
+		const list = taughtBy.get(id);
+		if (list) list.push(node.id); else taughtBy.set(id, [node.id]);
+	}
+	const startsOf = (sessionIds: readonly string[]): string[] => {
+		const taught = new Set<string>();
+		for (const id of sessionIds) for (const node of taughtBy.get(id) ?? []) taught.add(node);
+		if (taught.size === 0) return [];
+		const led = new Set<string>();
+		for (const e of base.logicalEdges) if (taught.has(e.from) && taught.has(e.to) && e.from !== e.to) led.add(e.to);
+		const starts = [...taught].filter((id) => !led.has(id));
+		return (starts.length > 0 ? starts : [...taught]).slice(0, LESSON_TIES);
+	};
 	for (const layer of layers) {
 		const shown = new Set(layer.nodes.filter((n) => toggles[toggleOf(n.state)]).map((n) => n.id));
 		for (const n of layer.nodes) {
@@ -203,6 +232,7 @@ export function augmentGraph(base: GraphSnapshot, layers: readonly GraphLayer[],
 			states.set(canvasId, n.state);
 			nodes.push({ id: canvasId, name: n.label, statement: n.detail ?? "", aliases: [], createdAt: "", provenance: [] });
 			for (const from of n.after ?? []) if (shown.has(from)) edges.push({ from: layerNodeId(layer.id, from), to: canvasId });
+			for (const to of startsOf(n.sessions ?? [])) edges.push({ from: canvasId, to });
 			if (n.region) {
 				const clusterId = `region:${n.region.id}`;
 				const entry = joined.get(clusterId) ?? { label: n.region.label, members: [] };

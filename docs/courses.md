@@ -241,8 +241,10 @@ The graph records what lessons explained, not what you know. Courses adds a **le
 
 - Every course with an outline appears, including ones with no lessons done. A course's dots share its region.
 - A dot's card says where you stand and links to Courses. Propositions the graph already holds are tinted by the lesson that taught them: per lesson, not per statement.
-- Arrows between outline dots are course order (unit to next unit, unit to its lessons), not reasoning chains. They are not in the chain table.
-- Outline dots are placed on a winding around the taught part of their course. You can drag them; a later graph settle may put them back.
+- **How the dots join the web.** A lesson that has been taught is tied to the statements where its reasoning starts (up to six), so it sits among what it taught. A unit points to its lessons. Units point to each other by what they build on.
+- **Connect my courses** (shown with "What I don't know yet") asks your planning model once which units each unit directly builds on, within and across courses: a shared script or roots between languages, the mathematics behind an engineering unit. Until you run it, each unit simply follows the one before it, which draws a line. Run it again after changing an outline; new units fall back to "follows the one before" until you do.
+- These arrows are course structure, not reasoning chains. They are not in the chain table and do not affect depth.
+- Dots are placed by the graph's own layout engine, with taught statements held exactly where they are. You can drag them; a later graph settle may put them back.
 - Host: `ctx.learning.setGraphLayer(id, layer)`, `GET /api/graph/layers`, `src/core/graph-layer.ts`. The layer is stored beside the render settings, never in the graph ledgers.
 
 ## One knowledge-graph region per course
