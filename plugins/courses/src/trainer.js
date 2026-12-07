@@ -2,6 +2,7 @@
 import { el, lifetime, message, uuid, whenText, STAGE_LABEL } from './ui.js';
 import answerRules from './answers.cjs';
 import { mountSentence } from './sentence.js';
+import { mountCloze } from './cloze.js';
 
 /** "speaking to a man, said by a woman" as one chip per part. */
 export function formChips(parent, form, className = 'cr-card-form-chip') {
@@ -14,13 +15,15 @@ const ratingColors = color => {
   const tint = percent => `color-mix(in srgb, ${color} ${percent}%, transparent)`;
   return { variant: 'custom', colors: { background: tint(12), text: color, border: tint(55), hover: { background: tint(20), border: tint(75) }, active: { background: tint(28), border: color }, focusVisible: { border: color, ring: tint(50) } } };
 };
-const MODE_LABEL = { recall: 'Recall', recognition: 'Read', production: 'Produce', listening: 'Listen' };
+const MODE_LABEL = { recall: 'Recall', recognition: 'Read', production: 'Produce', listening: 'Listen', cloze: 'Cloze' };
 
 /** `practice: true` runs every item of the unit, lesson or course once, without ratings or schedule changes.
  * Otherwise ratings move the spaced-review schedule, and the learner is told when each card comes back. */
 /** `kinds` narrows the sitting to one half of the review: 'vocab' (words and sentences) or 'concepts'. */
-export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kinds, practice = false, title, signal, onChanged, getSettings }) {
-  const what = kinds === 'vocab' ? 'Vocabulary' : kinds === 'concepts' ? 'Concepts' : null;
+/** `cloze` (or kinds 'cloze') makes it a cloze sitting: sentences with one word missing. */
+export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kinds, cloze = false, practice = false, title, signal, onChanged, getSettings }) {
+  const gaps = cloze || kinds === 'cloze'; if (gaps) kinds = undefined;
+  const what = gaps ? 'Cloze' : kinds === 'vocab' ? 'Vocabulary' : kinds === 'concepts' ? 'Concepts' : null;
   const name = what ? `${what} ${practice ? 'practice' : 'review'}` : practice ? 'Practice' : 'Review';
   let handle;
   const close = () => handle?.dispose();
@@ -29,7 +32,7 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
     const root = el('div', 'cr-root cr-trainer'); container.append(root);
     const head = el('div', 'cr-trainer-head'), stage = el('div', 'cr-trainer-stage'), error = el('p', 'cr-error'), feedback = el('p', 'cr-muted cr-trainer-feedback');
     feedback.setAttribute('aria-live', 'polite');
-    const within = { ...(lessonId ? { lessonId } : courseId ? { courseId } : {}), ...(kinds ? { kinds } : {}) };
+    const within = { ...(lessonId ? { lessonId } : courseId ? { courseId } : {}), ...(gaps ? { cloze: true } : kinds ? { kinds } : {}) };
     const round = []; // what each rating of this sitting did to its card
     error.setAttribute('role', 'alert');
     const counts = el('span', 'cr-muted');
@@ -47,7 +50,7 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
       // for this card when it arrives, unless the learner has already started answering.
       if (state.tagging) {
         stage.append(el('p', 'cr-muted cr-trainer-tagging', 'Adding grammar tags (who, gender, number) to your words. Cards show them as soon as they are ready.'));
-        setTimeout(() => { if (ps.aborted || revealed || stage.querySelector('input.cr-typed')?.value || stage.querySelector('.cr-ask-open')) return; ctx.call('next-card', within).then(next => { if (!ps.aborted && !revealed && !stage.querySelector('input.cr-typed')?.value && !stage.querySelector('.cr-ask-open')) render(next); }).catch(() => {}); }, 4000);
+        setTimeout(() => { if (ps.aborted || revealed || state.card.mode === 'cloze' || stage.querySelector('input.cr-typed')?.value || stage.querySelector('.cr-ask-open')) return; ctx.call('next-card', within).then(next => { if (!ps.aborted && !revealed && !stage.querySelector('input.cr-typed')?.value && !stage.querySelector('.cr-ask-open')) render(next); }).catch(() => {}); }, 4000);
       }
       const card = state.card, box = el('div', 'cr-card'); stage.append(box);
       box.setAttribute('data-plugin-initial-focus', ''); box.tabIndex = -1;
@@ -69,8 +72,9 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
         card.front.not.forEach((other, index) => { const term = el('span', 'cr-card-not-term', other.term); term.dir = 'auto'; if (other.reading) term.title = other.reading; not.append(...(index ? [', '] : []), term, ...(other.reading ? [` (${other.reading})`] : [])); });
         front.append(not);
       }
-      let input = null;
-      if (card.typed) {
+      let input = null, gap = null;
+      if (card.mode === 'cloze') { gap = mountCloze(front, card, { kit, speech, ps, answered: () => reveal() }); keys = gap.keys; }
+      else if (card.typed) {
         input = el('input', 'cr-input cr-typed'); input.type = 'text'; input.autocomplete = 'off'; input.spellcheck = false; input.dir = 'auto';
         input.setAttribute('aria-label', 'Your answer'); input.placeholder = 'Type it, or say it aloud and reveal';
         front.append(input);
@@ -79,7 +83,7 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
       const back = el('div', 'cr-card-back'); back.hidden = true; box.append(back);
       const controls = el('div', 'cr-actions cr-trainer-controls'); stage.append(controls);
       const revealButton = kit.button(controls, 'Show answer', () => reveal(), ps, { variant: 'default' });
-      controls.append(el('span', 'cr-muted cr-hint', input ? 'Enter' : 'Space'));
+      controls.append(el('span', 'cr-muted cr-hint', gap ? (card.cloze.options.length ? '1–4 to choose · Space to show' : 'Enter') : input ? 'Enter' : 'Space'));
       mountAsk(stage, card.itemId, ps);
       const settings = getSettings?.();
       if (frontAudio && settings?.tts?.autoplay !== false) void frontAudio.play();
@@ -88,6 +92,11 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
         if (revealed || ps.aborted) return;
         revealed = true; back.hidden = false; revealButton.slot.hidden = true; controls.replaceChildren();
         let suggestion = null;
+        if (gap) {
+          const result = gap.finish();
+          box.focus(); // the chosen button is now disabled, and the rating keys need focus inside the card
+          if (result.given !== null) { suggestion = result.right ? 3 : 1; back.append(el('p', `cr-verdict ${result.right ? 'cr-right' : 'cr-wrong'}`, result.right ? '✓ Correct' : `✗ Not “${result.given}”: the missing word is “${card.cloze.answer.term}”`)); }
+        }
         if (input) {
           input.readOnly = true;
           if (input.value.trim()) {
@@ -128,7 +137,7 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
         if (rating || ps.aborted) return;
         rating = true; showError(''); speech.stop();
         try {
-          const next = await ctx.call('rate-card', { itemId: card.itemId, mode: card.mode, rating: value, requestId: uuid(), ...within });
+          const next = await ctx.call('rate-card', { itemId: card.itemId, mode: card.mode, rating: value, requestId: uuid(), ...(card.cloze ? { blank: card.cloze.blank } : {}), ...within });
           if (s.aborted) return;
           if (next.rated) {
             round.push(next.rated);
@@ -140,7 +149,7 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
         catch (cause) { rating = false; showError(cause); }
       }
       keys[' '] = () => reveal();
-      (input ?? box).focus?.();
+      (gap?.input ?? input ?? box).focus?.();
     }
     // A question about the card on screen ("why this ending?", "this sentence makes no sense"): answered in place by
     // the planning model, with follow-ups. It does not rate the card or move the schedule.
@@ -212,7 +221,7 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
       if (action) { event.preventDefault(); action(); }
     }, { signal: s });
     stage.append(el('p', 'cr-muted', 'Loading…'));
-    if (practice) (unitId ? ctx.call('unit-practice', { unitId, ...(kinds ? { kinds } : {}) }) : ctx.call('practice-cards', within)).then(result => { if (s.aborted) return; deck = result.cards; position = 0; render(practiceState()); }).catch(showError);
+    if (practice) (unitId ? ctx.call('unit-practice', { unitId, ...(gaps ? { cloze: true } : kinds ? { kinds } : {}) }) : ctx.call('practice-cards', within)).then(result => { if (s.aborted) return; deck = result.cards; position = 0; render(practiceState()); }).catch(showError);
     else ctx.call('next-card', within).then(state => { if (!s.aborted) render(state); }).catch(showError);
     return () => { scope.abort(); speech.stop(); root.remove(); };
   } }, { signal });

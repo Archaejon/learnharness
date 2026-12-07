@@ -129,6 +129,16 @@ Typed answers (trainer and quiz) are compared without case, punctuation, Latin d
 
 The item browser's **Import vocabulary…** dialog takes pasted lines or an Anki deck package (`.apkg`). For a package the learner picks the deck and note type, then says which field holds the word, the meaning and (optionally) the transliteration, example and example meaning; each note becomes one vocabulary item, and words already in the list are skipped. `plugins/courses/src/anki.cjs` reads the package (a ZIP holding a SQLite collection, opened with `node:sqlite`) in the plugin backend. Limits: the file may be at most 20 MB; audio and images are not imported; Anki's scheduling history is not carried over, so every imported item starts as new; card templates are ignored, so a note with several cards is still one item; formatting is reduced to plain text and cloze deletions to their answers; at most 5,000 notes are imported at a time.
 
+## Cloze: sentences with one word missing
+
+Whole sentences are practised cloze-style; single words keep the card review above.
+
+- **The card.** The sentence is shown with one word blanked, its reading with the same gap, and the translation. The learner picks from up to four choices (keys 1–4) or types the word ("Type it instead" switches, and the choice is remembered). Hint shows what the missing word means; Listen plays the whole sentence. After answering, the gap is filled and coloured, the full sentence is shown and played, and the usual Again/Hard/Good/Easy buttons appear with Good or Again suggested from the answer.
+- **Which word is blanked.** For a lesson sentence, any of its numbered blocks: words that are new or still being learned in the course's word list are favoured, and the block used last time is avoided. For a single word with an example sentence, the word is cut out of its example.
+- **Choices.** Other words of the same course and language, closest in length first. With no other words, the sentence's own other words are used; with none at all, the card is typed.
+- **Where.** Sentences turn up as cloze cards now and then in ordinary vocabulary review. A **Cloze** sitting (course header, course rail, the all-courses header) holds only cloze cards: every sentence, plus every word that has an example sentence. A unit's Cloze tile is practice that does not move the schedule.
+- **Schedule.** A cloze answer rates the same item as any other card for that sentence or word; there is one schedule per item (`src/cloze.cjs`, mode `cloze`).
+
 ## Words: collected from lessons, practised with feedback
 
 `plugins/courses/src/words.cjs` reads a lesson's session record (assistant prose and tool arguments alike), finds the `sentence` fences and adds one `vocab` item per block that is not already in the course (compared without pointing, case or punctuation). Collected items carry `source: 'lesson'`. Collection runs when the lesson completes, and whenever the lesson's, unit's or course's **Words** page is opened, so it also works part-way through a lesson and on lessons taught before this existed. If the teacher lists the same word in `course_lesson_complete`, its fuller entry replaces the collected one.

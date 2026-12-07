@@ -264,3 +264,53 @@ test('a question about the card on screen is answered by the planning model, wit
   // Asking never touches the schedule.
   assert.equal((await host.call('list-items', { courseId: course.id }))[0].schedule.state, 0);
 });
+
+test('cloze: a sentence with one word missing, choices from the same course, and a cloze-only sitting', async t => {
+  const cloze = require('../src/cloze.cjs');
+  const { host, course } = await list(t);
+  await host.call('import-items', { courseId: course.id, text: 'بيت\thouse\tbēt\tبيتي كبير\tmy house is big\nشو\twhat\tšū\nسيارة\tcar\tsayyāra\nكتاب\tbook\tktāb' });
+  await host.call('add-item', { courseId: course.id, item: { kind: 'fact', prompt: 'Capital of Syria?', answer: 'Damascus' } });
+  const listed = await host.call('list-items', { courseId: course.id }), settings = (await host.call('get-state')).settings;
+  const state = { settings, courses: [{ id: course.id }], reviews: [], items: Object.fromEntries(listed.map(i => [i.id, { ...i, courseId: course.id }])) };
+  const sentence = { id: 'sent-1', courseId: course.id, unitId: null, lessonId: null, kind: 'vocab', prompt: 'How are you?', answer: 'كيف حضرتك؟', createdAt: 5, source: 'lesson',
+    fields: { term: 'كيف حضرتك؟', meaning: 'How are you?', reading: 'keef ḥaḍərtak?', language: 'ar-SY' },
+    sentence: { target: '[كيف]1 [حضرتك]2؟', reading: '[keef]1 [ḥaḍərtak]2?', meaning: '[How]1 are [you]2?' },
+    schedule: { ...Object.values(state.items)[0].schedule } };
+  state.items[sentence.id] = sentence;
+  // What can be blanked: each block of a sentence, or a word inside its own example.
+  assert.deepEqual(cloze.candidates(sentence).map(c => [c.blank, c.term, c.reading, c.meaning]), [[1, 'كيف', 'keef', 'How'], [2, 'حضرتك', 'ḥaḍərtak', 'you']]);
+  const house = Object.values(state.items).find(i => i.fields?.term === 'بيت');
+  assert.deepEqual(cloze.candidates(house).map(c => [c.term, c.at]), [['بيت', 0]]);
+  assert.equal(cloze.clozeable(Object.values(state.items).find(i => i.fields?.term === 'شو')), false, 'a word without an example sentence has nothing to blank');
+  assert.equal(cloze.clozeable(Object.values(state.items).find(i => i.kind === 'fact')), false);
+  // The card: the gap, the rest of the sentence, the reading with the gap hidden, and four choices including the answer.
+  const card = trainer.buildCard(state, sentence, Date.now(), () => 0, { cloze: true });
+  assert.equal(card.mode, 'cloze'); assert.equal(card.cloze.blank, 1);
+  assert.deepEqual([card.cloze.before, card.cloze.after, card.cloze.reading, card.cloze.meaning, card.cloze.hint], ['', ' حضرتك؟', '… ḥaḍərtak?', 'How are you?', 'How']);
+  assert.equal(card.cloze.options.length, 4); assert.ok(card.cloze.options.some(o => o.term === 'كيف'));
+  assert.equal(new Set(card.cloze.options.map(o => o.term)).size, 4);
+  assert.ok(!card.cloze.options.some(o => o.term === 'حضرتك'), 'the sentence\'s own other word is not offered while the course has other words');
+  assert.deepEqual(card.typed.accept, ['كيف', 'keef']);
+  // The gap moves: the block used last time is unlikely next time.
+  sentence.cloze = { last: 1 };
+  assert.equal(cloze.chooseBlank(state, sentence, () => 0.5).blank, 2);
+  delete sentence.cloze;
+  // A word's example: the word is cut out of it.
+  const wordCard = trainer.buildCard(state, house, Date.now(), () => 0, { cloze: true });
+  assert.deepEqual([wordCard.cloze.before, wordCard.cloze.after, wordCard.cloze.meaning, wordCard.cloze.answer.term], ['', 'ي كبير', 'my house is big', 'بيت']);
+  // In ordinary vocabulary review a sentence is sometimes a cloze card; a single word never is.
+  assert.ok(trainer.modesFor(sentence, state.settings.tts).includes('cloze'));
+  assert.ok(!trainer.modesFor(house, state.settings.tts).includes('cloze'));
+  // The cloze sitting holds only what can be blanked, and rating it moves the ordinary schedule.
+  const view = await host.call('get-state');
+  assert.deepEqual(view.courses[0].review.cloze, { total: 1, due: 0, fresh: 1 }); assert.equal(view.review.cloze.total, 1);
+  let next = await host.call('next-card', { courseId: course.id, cloze: true });
+  assert.equal(next.total, 1); assert.equal(next.card.mode, 'cloze'); assert.equal(next.card.itemId, house.id);
+  next = await host.call('rate-card', { itemId: house.id, mode: 'cloze', rating: 4, blank: next.card.cloze.blank, requestId: 'c1', courseId: course.id, cloze: true });
+  assert.equal(next.card, null);
+  const after = (await host.call('list-items', { courseId: course.id })).find(i => i.id === house.id);
+  assert.equal(after.schedule.state, 2);
+  assert.equal((await host.call('next-card', { courseId: course.id, kinds: 'vocab' })).total, 3, 'the other words are still waiting in ordinary review');
+  const practice = await host.call('practice-cards', { courseId: course.id, cloze: true });
+  assert.equal(practice.cards.length, 1); assert.ok(practice.cards.every(c => c.mode === 'cloze'));
+});

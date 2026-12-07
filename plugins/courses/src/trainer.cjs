@@ -3,9 +3,10 @@
 // a self-rating moves its schedule. Pure logic over the plugin state.
 const scheduler = require('./scheduler.cjs');
 const { normalizeAnswer } = require('./answers.cjs');
+const cloze = require('./cloze.cjs');
 
 const LEARN_AHEAD = 20 * 60000; // show a pending learning step up to 20 minutes early when nothing else is left
-const MODES = ['recall', 'recognition', 'production', 'listening'];
+const MODES = ['recall', 'recognition', 'production', 'listening', 'cloze'];
 const fail = (message) => { throw new Error(message); };
 const trainerSettings = (s) => ({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart });
 
@@ -35,7 +36,8 @@ function voiceFor(tts, language) {
 function modesFor(item, tts) {
   const f = item.fields;
   if (item.kind === 'vocab' && f?.term && (f.meaning || item.prompt)) {
-    return ['recognition', 'production', ...(canSpeak(tts, f.language) ? ['listening'] : [])];
+    // A whole sentence is also practised with one word missing.
+    return ['recognition', 'production', ...(canSpeak(tts, f.language) ? ['listening'] : []), ...(item.sentence && cloze.clozeable(item) ? ['cloze'] : [])];
   }
   return ['recall'];
 }
@@ -85,9 +87,10 @@ function intervalText(schedule, now) {
   const days = Math.round(ms / 86400000);
   return days < 31 ? `${days}d` : days < 365 ? `${(days / 30).toFixed(1).replace(/\.0$/, '')}mo` : `${(days / 365).toFixed(1).replace(/\.0$/, '')}y`;
 }
-function buildCard(state, item, now, random) {
+/** `options.cloze` makes every card a cloze card (the cloze sitting); otherwise sentences get one now and then. */
+function buildCard(state, item, now, random, options = {}) {
   const tts = state.settings.tts, f = item.fields ?? {};
-  const mode = chooseMode(item, modesFor(item, tts), random);
+  const mode = options.cloze && cloze.clozeable(item) ? 'cloze' : chooseMode(item, modesFor(item, tts), random);
   const audio = f.term && canSpeak(tts, f.language) ? { text: f.term, language: f.language } : null;
   const exampleAudio = f.example && canSpeak(tts, f.language) ? { text: f.example, language: f.language } : null;
   const preview = scheduler.preview(item.schedule, now, trainerSettings(state.settings));
@@ -100,6 +103,10 @@ function buildCard(state, item, now, random) {
   const drawn = item.sentence ? { meta: f.language ? `lang=${f.language}` : '', source: ['target', 'reading', 'meaning', 'literal', 'forms', 'tags'].filter(key => item.sentence[key]).map(key => `${key}: ${item.sentence[key]}`).join('\n') } : null;
   if (drawn) card.sentence = drawn;
   const back = { text: vocabBack(item), audio, exampleAudio };
+  if (mode === 'cloze') {
+    const gap = cloze.buildCloze(state, item, random);
+    return { ...card, cloze: { ...gap, audio: canSpeak(tts, f.language) ? { text: gap.full, language: f.language } : null }, front: { instruction: 'Which word is missing?' }, back: { ...back, audio: canSpeak(tts, f.language) ? { text: gap.full, language: f.language } : null }, typed: { accept: [gap.answer.term, gap.answer.reading].filter(Boolean), language: f.language } };
+  }
   if (mode === 'recognition') return { ...card, front: { text: f.term, large: true, language: f.language, instruction: drawn ? 'What does this sentence mean?' : 'What does this mean?' }, back };
   if (mode === 'listening') return { ...card, front: { audio, instruction: 'Listen. What does it mean?' }, back };
   // Producing the word needs a prompt with one answer: its form is shown with the meaning, and
@@ -119,7 +126,7 @@ const inKinds = (item, kinds) => (kinds === 'vocab' ? item.kind === 'vocab' : ki
 function scopeItems(state, scope) {
   const archived = new Set(state.courses.filter(c => c.archived).map(c => c.id));
   const known = new Set(state.courses.map(c => c.id));
-  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId) && (!scope?.unitId || i.unitId === scope.unitId) && (!scope?.lessonId || i.lessonId === scope.lessonId) && inKinds(i, scope?.kinds));
+  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId) && (!scope?.unitId || i.unitId === scope.unitId) && (!scope?.lessonId || i.lessonId === scope.lessonId) && inKinds(i, scope?.kinds) && (!scope?.cloze || cloze.clozeable(i)));
 }
 const fromLesson = (item) => item.source === 'lesson';
 /** Where an item stands, in the learner's terms. */
@@ -153,7 +160,7 @@ function nextCard(state, scope, now, random = Math.random) {
   const item = q.ready[0] ?? q.review[0] ?? q.fresh[0] ?? q.ahead[0] ?? null;
   const counts = { learning: q.ready.length + q.ahead.length, review: q.review.length, new: q.fresh.length };
   const upcoming = [...q.ahead, ...q.later].map(i => i.schedule.due).sort((a, b) => a - b)[0] ?? null;
-  return { card: item ? buildCard(state, item, now, random) : null, counts, total: counts.learning + counts.review + counts.new, nextDueAt: item ? null : upcoming };
+  return { card: item ? buildCard(state, item, now, random, { cloze: !!scope?.cloze }) : null, counts, total: counts.learning + counts.review + counts.new, nextDueAt: item ? null : upcoming };
 }
 function rateCard(state, input, now) {
   const item = Object.hasOwn(state.items, input.itemId) ? state.items[input.itemId] : fail('That review item no longer exists.');
@@ -164,6 +171,7 @@ function rateCard(state, input, now) {
   item.schedule = scheduler.rate(item.schedule, input.rating, now, trainerSettings(state.settings));
   item.latestRating = input.rating;
   item.modes = { ...(item.modes ?? {}), [input.mode]: input.rating };
+  if (input.mode === 'cloze' && Number.isInteger(input.blank)) item.cloze = { last: input.blank };
   state.reviews.push({ at: now, itemId: item.id, rating: input.rating, source: 'trainer', mode: input.mode, ...(introduced ? { introduced: true, ...(fromLesson(item) ? { taught: true } : {}) } : {}) });
   return { item, before, after: stageOf(item) };
 }

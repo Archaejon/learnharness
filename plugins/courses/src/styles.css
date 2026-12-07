@@ -386,3 +386,20 @@
 .cr-vw-sentence .cr-vw-term { font-size: 1rem; font-weight: 500; }
 .cr-card-sentence .cr-sentence-tags { justify-content: center; margin-bottom: 6px; }
 .cr-card-sentence .cr-sentence-tag { font-size: 0.85rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; color: var(--cr-blue); background: color-mix(in srgb, var(--cr-blue) 14%, transparent); border: 1px solid color-mix(in srgb, var(--cr-blue) 45%, transparent); }
+
+/* Cloze cards */
+.cr-root .cr-cloze { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
+.cr-root .cr-cloze-sentence { font-size: 28px; line-height: 1.7; margin: 0; text-align: center; }
+.cr-root .cr-cloze-gap { display: inline-block; min-width: 3.2em; margin: 0 0.15em; padding: 0 0.3em; border-bottom: 2px solid currentColor; border-radius: 4px 4px 0 0; background: color-mix(in srgb, currentColor 8%, transparent); text-align: center; white-space: pre; }
+.cr-root .cr-cloze-gap.cr-cloze-filled { font-weight: 600; }
+.cr-root .cr-cloze-gap.cr-right { background: color-mix(in srgb, var(--cr-green) 14%, transparent); }
+.cr-root .cr-cloze-gap.cr-wrong { background: color-mix(in srgb, var(--cr-red) 14%, transparent); }
+.cr-root .cr-cloze-reading { margin: 0; font-style: italic; }
+.cr-root .cr-cloze-meaning { margin: 0; font-size: 16px; }
+.cr-root .cr-cloze-tools { display: flex; gap: 8px; align-items: center; justify-content: center; }
+.cr-root .cr-cloze-hint { margin: 0; }
+.cr-root .cr-cloze-answer { display: flex; flex-direction: column; gap: 8px; width: min(100%, 30rem); margin-top: 6px; }
+.cr-root .cr-cloze-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cr-root .cr-cloze-option-term { font-size: 20px; }
+.cr-root button.cr-cloze-swap { align-self: center; border: 0; background: none; padding: 2px 4px; cursor: pointer; color: var(--muted-foreground, #888); font: inherit; font-size: 12.5px; }
+@media (max-width: 520px) { .cr-root .cr-cloze-options { grid-template-columns: 1fr; } }

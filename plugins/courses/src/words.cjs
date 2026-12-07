@@ -220,7 +220,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
     };
   }
   const scopeFor = (input) => {
-    const s = store.get(), kinds = trainer.KINDS.includes(input.kinds) ? { kinds: input.kinds } : null;
+    const s = store.get(), kinds = input.cloze === true ? { kinds: 'vocab', cloze: true } : trainer.KINDS.includes(input.kinds) ? { kinds: input.kinds } : null;
     if (input.chatId) {
       const binding = typeof input.chatId === 'string' && Object.hasOwn(s.bindings, input.chatId) ? s.bindings[input.chatId] : null;
       if (binding?.type !== 'lesson') fail('This session is not a course lesson.');
@@ -329,7 +329,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
   // Go through a scope's items once, without touching the schedule.
   register('practice-cards', input => {
     const scope = scopeFor(input), s = store.get(), now = Date.now();
-    return { cards: trainer.scopeItems(s, scope).sort((a, b) => a.createdAt - b.createdAt).map(item => trainer.buildCard(s, item, now)) };
+    return { cards: trainer.scopeItems(s, scope).sort((a, b) => a.createdAt - b.createdAt).map(item => trainer.buildCard(s, item, now, undefined, { cloze: !!scope?.cloze })) };
   });
 
   return { collect, absorb, refresh, describe, summary, scopeFor, autoTag };
