@@ -403,3 +403,22 @@
 .cr-root .cr-cloze-option-term { font-size: 20px; }
 .cr-root button.cr-cloze-swap { align-self: center; border: 0; background: none; padding: 2px 4px; cursor: pointer; color: var(--muted-foreground, #888); font: inherit; font-size: 12.5px; }
 @media (max-width: 520px) { .cr-root .cr-cloze-options { grid-template-columns: 1fr; } }
+
+/* Reader: words coloured by how well they are known, and the word panel */
+.cr-root .cr-word-new { text-decoration: none; background: color-mix(in srgb, var(--cr-blue) 26%, transparent); }
+.cr-root .cr-word-learning { background: color-mix(in srgb, var(--cr-amber) 34%, transparent); }
+.cr-root .cr-word-familiar { background: color-mix(in srgb, var(--cr-amber) 14%, transparent); }
+.cr-root .cr-plain .cr-word { background: none; }
+.cr-root .cr-word-open { outline: 2px solid currentColor; outline-offset: 1px; }
+.cr-root .cr-reader-legend span { padding: 0 4px; border-radius: 3px; color: inherit; }
+.cr-root .cr-word-panel { margin: 8px 0 4px; padding: 10px 12px; border: 1px solid var(--border, #8886); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
+.cr-root .cr-word-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cr-root .cr-word-term { font-size: 22px; font-weight: 600; }
+.cr-root .cr-word-status { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border, #8886); }
+.cr-root .cr-status-new { background: color-mix(in srgb, var(--cr-blue) 26%, transparent); }
+.cr-root .cr-status-learning { background: color-mix(in srgb, var(--cr-amber) 34%, transparent); }
+.cr-root .cr-status-familiar { background: color-mix(in srgb, var(--cr-amber) 14%, transparent); }
+.cr-root .cr-word-meaning { margin: 0; }
+.cr-root .cr-word-fields { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
+.cr-root .cr-word-actions { margin: 0; }
+.cr-root .cr-line-playing { background: color-mix(in srgb, var(--cr-blue) 8%, transparent); border-radius: 6px; }

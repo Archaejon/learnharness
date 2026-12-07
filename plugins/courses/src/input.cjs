@@ -8,6 +8,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { atomicWrite } = require('./atomic.cjs');
 const sources = require('./sources.cjs');
+const trainer = require('./trainer.cjs');
 
 const fail = (message) => { throw new Error(message); };
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
@@ -89,6 +90,8 @@ function knownWords(state, courseId) {
     if (item.courseId !== courseId || item.suspended || item.schedule?.state === 0) continue;
     for (const text of [item.fields?.term, item.kind === 'vocab' || item.kind === 'pattern' ? item.answer : null, item.fields?.example]) for (const word of sources.tokens(text)) known.add(word);
   }
+  // Words ticked off as known in the reader, without a review card.
+  for (const word of state.wordMarks?.[courseId]?.known ?? []) known.add(word);
   return known;
 }
 /** A passage written for the learner is taught material except for the words it declares as new. */
@@ -99,6 +102,31 @@ function ownWords(reading, known) {
   for (const segment of reading.segments) for (const word of sources.tokens(segment.target)) if (!sources.holds(word, fresh)) all.add(word);
   return all;
 }
+/** A word as written, and without the particles Arabic and Hebrew attach to it. */
+function variants(word) {
+  const out = [word]; let rest = word;
+  for (let i = 0; i < 2; i++) {
+    const stripped = sources.stripParticle(rest);
+    if (!stripped) break;
+    out.push(stripped); rest = stripped;
+  }
+  return out;
+}
+/** Single words of the course's review list, by their comparable form. */
+function wordItems(state, courseId) {
+  const map = new Map();
+  for (const item of Object.values(state.items)) {
+    if (item.courseId !== courseId || item.suspended || item.kind !== 'vocab' || item.sentence || !item.fields?.term) continue;
+    const parts = sources.tokens(item.fields.term);
+    if (parts.length === 1 && !map.has(parts[0])) map.set(parts[0], item);
+  }
+  return map;
+}
+const lookupInstructions = `You gloss words for a language learner who is reading a text. You get the text's language, some of its lines for context, and a numbered list of words exactly as written in the text.
+For each word return: "n" (its number), "meaning" (a short English gloss of what it means in this text, at most 8 words; for a word with an attached particle, article or ending, gloss the whole form, e.g. "and the house"), "reading" (a plain Latin transliteration if the language is not written in Latin script, otherwise omit), and "base" (the dictionary form, only if it differs from the word as written).
+Return only JSON: {"words":[{"n":1,"meaning":"…","reading":"…","base":"…"}]}. No commentary.`;
+const textOf = message => (Array.isArray(message?.content) ? message.content.filter(part => part.type === 'text').map(part => part.text).join('') : String(message?.content ?? '')).trim();
+const MAX_LOOKUP = 60;
 const share = (reading, known) => sources.coverage(reading.segments.map(s => s.target).join(' '), ownWords(reading, known));
 
 function createInput({ ctx, store, change, register, notify, alive, resolveModel, domain, isDisposed, observers }) {
@@ -157,6 +185,7 @@ function createInput({ ctx, store, change, register, notify, alive, resolveModel
     return {
       courseId: c.id, title: c.title, language: c.language || null, level: c.level ?? null, levels: LEVELS, sources: sources.sourcesFor(c.language), knownWords: known.size,
       readings, jobs, seconds: readings.reduce((sum, r) => sum + (r.seconds || 0), 0), finished: readings.filter(r => r.finishedAt).length,
+      wordsRead: readings.filter(r => r.finishedAt).reduce((sum, r) => sum + (r.words || 0), 0), listens: readings.reduce((sum, r) => sum + (r.listens || 0), 0), listenSeconds: readings.reduce((sum, r) => sum + (r.listenSeconds || 0), 0),
     };
   }
   function activity(taskId) { if (!taskId) return null; try { const t = ctx.workers.get(taskId); return t.activity || t.status; } catch { return null; } }
@@ -305,14 +334,78 @@ function createInput({ ctx, store, change, register, notify, alive, resolveModel
   register('input-open', input => {
     const state = store.get(), m = meta(state, input.readingId), reading = load(m.id), known = ownWords(reading, heldWords(state, m.courseId));
     if (!m.openedAt) change(s => { s.readings[m.id].openedAt = Date.now(); });
-    // Each word carries whether the learner holds it, so the reader can mark the new ones.
-    const words = (target) => target.split(/\s+/).filter(Boolean).map(text => { const parts = sources.tokens(text); return { text, known: parts.length === 0 || parts.every(part => sources.holds(part, known)) }; });
-    return { reading: { ...reading, segments: reading.segments.map(segment => ({ ...segment, unknown: sources.coverage(segment.target, known).unknown, words: words(segment.target) })) }, coverage: share(reading, known), meta: store.get().readings[m.id] };
+    // Each word carries where the learner stands with it, so the reader can colour it:
+    // new (never met), learning or familiar (in the review list), known (held, or ticked off as known).
+    const items = wordItems(state, m.courseId), marked = new Set(state.wordMarks?.[m.courseId]?.known ?? []), glossary = reading.glossary ?? {};
+    const words = (target) => target.split(/\s+/).filter(Boolean).map(text => {
+      const parts = sources.tokens(text);
+      if (!parts.length) return { text, status: 'known', known: true };
+      const key = parts.join(' ');
+      const item = parts.length === 1 ? variants(parts[0]).map(v => items.get(v)).find(Boolean) : null;
+      const held = parts.every(part => sources.holds(part, known));
+      const stage = item ? trainer.stageOf(item) : null;
+      const status = item ? (stage === 'known' ? 'known' : stage === 'familiar' ? 'familiar' : 'learning') : held ? 'known' : 'new';
+      return {
+        text, key, status, known: status !== 'new',
+        ...(item ? { item: { id: item.id, term: item.fields.term, meaning: item.fields.meaning ?? item.prompt, reading: item.fields.reading ?? null, form: item.fields.form ?? null, stage } } : {}),
+        ...(glossary[key] ? { gloss: glossary[key] } : {}),
+        ...(!item && parts.some(part => marked.has(part) || variants(part).some(v => marked.has(v))) ? { marked: true } : {}),
+      };
+    });
+    const segments = reading.segments.map(segment => ({ ...segment, unknown: sources.coverage(segment.target, known).unknown, words: words(segment.target) }));
+    const fresh = new Set(segments.flatMap(segment => segment.words.filter(w => w.status === 'new' && !w.gloss).map(w => w.key)));
+    return { reading: { ...reading, glossary: undefined, segments }, coverage: share(reading, known), meta: store.get().readings[m.id], unglossed: fresh.size };
+  });
+  // "I know this": the word stops being marked as new, here and in every other text of the course. No review card is made.
+  register('input-mark-known', input => {
+    const m = meta(store.get(), input.readingId);
+    const words = (Array.isArray(input.words) ? input.words : []).flatMap(text => sources.tokens(text)).slice(0, 400);
+    if (!words.length) fail('No word given.');
+    change(s => {
+      s.wordMarks ??= {}; const mark = (s.wordMarks[m.courseId] ??= { known: [] }), set = new Set(mark.known);
+      for (const word of words) { if (input.known === false) set.delete(word); else set.add(word); }
+      mark.known = [...set].slice(-20000);
+    });
+    return { ok: true };
+  });
+  // Meanings for the new words of a text, from one call to the planning model; kept with the text.
+  register('input-lookup', async input => {
+    const state = store.get(), m = meta(state, input.readingId), reading = load(m.id), known = ownWords(reading, heldWords(state, m.courseId));
+    if (typeof ctx.inference?.complete !== 'function') fail('Looking words up needs a model, which this version of the app does not offer to plugins.');
+    const glossary = reading.glossary ?? {}, wanted = [], lines = new Map();
+    const asked = Array.isArray(input.words) && input.words.length ? new Set(input.words.map(text => sources.tokens(text).join(' ')).filter(Boolean)) : null;
+    for (const segment of reading.segments) for (const text of segment.target.split(/\s+/).filter(Boolean)) {
+      const parts = sources.tokens(text), key = parts.join(' ');
+      if (!key || glossary[key] || lines.has(key)) continue;
+      if (asked ? !asked.has(key) : parts.every(part => sources.holds(part, known))) continue;
+      if (wanted.length >= MAX_LOOKUP) break;
+      wanted.push({ key, text: text.replace(/^[\s.,;:!?"'«»“”()\[\]،؛؟־׃]+|[\s.,;:!?"'«»“”()\[\]،؛؟׃]+$/gu, '') || text }); lines.set(key, segment.target);
+    }
+    if (!wanted.length) return { added: 0, left: 0 };
+    const model = await resolveModel(state.settings);
+    const context = [...new Set(lines.values())].slice(0, 40).map(line => `- ${clip(line, 400)}`).join('\n');
+    const content = `Language: ${reading.language || 'unknown'}\n\nLines from the text:\n${context}\n\nWords:\n${wanted.map((w, i) => `${i + 1}. ${w.text}`).join('\n')}`;
+    const reply = await ctx.inference.complete({ model, context: { systemPrompt: lookupInstructions, messages: [{ role: 'user', content, timestamp: Date.now() }] }, purpose: 'user', options: { maxTokens: 4000, timeoutMs: 120000 }, signal: ctx.signal });
+    if (reply?.stopReason === 'error' || reply?.stopReason === 'aborted') fail(`The model did not answer${reply.errorMessage ? `: ${reply.errorMessage}` : '.'}`);
+    let parsed; try { parsed = JSON.parse((/\{[\s\S]*\}/.exec(textOf(reply)) ?? [''])[0]); } catch { parsed = null; }
+    if (!parsed || !Array.isArray(parsed.words)) fail('The model returned something that is not a word list. Try again.');
+    let added = 0;
+    for (const entry of parsed.words) {
+      const w = wanted[Number(entry?.n) - 1];
+      if (!w || typeof entry.meaning !== 'string' || !entry.meaning.trim()) continue;
+      glossary[w.key] = { meaning: clip(entry.meaning, 120), ...(typeof entry.reading === 'string' && entry.reading.trim() ? { reading: clip(entry.reading, 80) } : {}), ...(typeof entry.base === 'string' && entry.base.trim() ? { base: clip(entry.base, 80) } : {}) };
+      added++;
+    }
+    if (!added) fail('The model gave no meanings. Try again.');
+    meta(store.get(), m.id); // the text may have been deleted while the model was working
+    atomicWrite(file(m.id), JSON.stringify({ ...load(m.id), glossary }));
+    return { added, left: Math.max(0, wanted.length - added) };
   });
   register('input-progress', input => {
     const seconds = Number.isFinite(input.seconds) ? Math.min(Math.max(Math.round(input.seconds), 0), 3600) : 0;
     meta(store.get(), input.readingId);
-    change(s => { const m = s.readings[input.readingId]; m.seconds = (m.seconds || 0) + seconds; if (input.finished === true) m.finishedAt = Date.now(); else if (input.finished === false) m.finishedAt = null; });
+    const heard = Number.isFinite(input.listenSeconds) ? Math.min(Math.max(Math.round(input.listenSeconds), 0), 3600) : 0;
+    change(s => { const m = s.readings[input.readingId]; m.seconds = (m.seconds || 0) + seconds; if (input.listened === true) m.listens = (m.listens || 0) + 1; if (heard) m.listenSeconds = (m.listenSeconds || 0) + heard; if (input.finished === true) m.finishedAt = Date.now(); else if (input.finished === false) m.finishedAt = null; });
     return store.get().readings[input.readingId];
   });
   register('input-delete', input => {
@@ -328,7 +421,7 @@ function createInput({ ctx, store, change, register, notify, alive, resolveModel
     removeCourse(courseId) {
       const ids = Object.values(index(store.get())).filter(m => m.courseId === courseId).map(m => m.id);
       for (const job of Object.values(store.get().inputJobs ?? {})) if (job.courseId === courseId && job.taskId && job.status === 'working') { try { ctx.workers.cancel(job.taskId); } catch { /* already finished */ } }
-      return { apply(s) { for (const id of ids) delete s.readings?.[id]; for (const job of Object.values(s.inputJobs ?? {})) if (job.courseId === courseId) delete s.inputJobs[job.id]; }, cleanup() { for (const id of ids) { try { fs.rmSync(file(id), { force: true }); } catch { /* stray file */ } } } };
+      return { apply(s) { for (const id of ids) delete s.readings?.[id]; if (s.wordMarks) delete s.wordMarks[courseId]; for (const job of Object.values(s.inputJobs ?? {})) if (job.courseId === courseId) delete s.inputJobs[job.id]; }, cleanup() { for (const id of ids) { try { fs.rmSync(file(id), { force: true }); } catch { /* stray file */ } } } };
     },
   };
 }

@@ -35,9 +35,9 @@ export function openInput({ ctx, kit, speech, course, unit = null, signal, onCha
         const button = el('button', `cr-tab${tab === id ? ' cr-tab-on' : ''}`, label); button.type = 'button'; button.setAttribute('role', 'tab'); button.setAttribute('aria-selected', String(tab === id));
         button.addEventListener('click', () => { tab = id; draw(); }, { signal: rs }); tabs.append(button);
       }
-      if (tab === 'texts') root.append(el('p', 'cr-muted', 'Texts you can mostly understand already. Read for meaning; open a translation only when you are stuck. Words you have not met are underlined: tap one to keep it for review.'));
+      if (tab === 'texts') root.append(el('p', 'cr-muted', 'Texts you can mostly understand already. Read for meaning; open a translation only when you are stuck. Words are coloured by how well you know them: blue is new, yellow is being learned. Tap a word for its meaning.'));
       const stats = el('div', 'cr-input-stats'); root.append(stats);
-      if (tab === 'texts') stats.append(el('span', '', `${library.finished} of ${library.readings.length} read`), el('span', '', `${minutes(library.seconds)} of reading`), el('span', '', `${library.knownWords} words held`));
+      if (tab === 'texts') stats.append(el('span', '', `${library.finished} of ${library.readings.length} read`), el('span', '', `${minutes(library.seconds)} of reading`), el('span', '', `${(library.wordsRead ?? 0).toLocaleString()} words read`), el('span', '', `${library.knownWords} words held`), ...(library.listens ? [el('span', '', `${minutes(library.listenSeconds)} listened`)] : []));
       else stats.append(el('span', '', `${watching.watched} of ${watching.videos.length} watched`), el('span', '', `${minutes(watching.seconds)} of listening`));
       const levelLabel = el('label', 'cr-input-level'); levelLabel.append(el('span', 'cr-muted', 'Level'));
       const level = el('select', 'cr-input'); level.setAttribute('aria-label', 'Your level in this language');
@@ -201,22 +201,60 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
       try { await ctx.call('input-progress', { readingId, seconds, ...(finished === undefined ? {} : { finished }) }); onChanged?.(); } catch { /* time is a convenience */ }
     };
 
-    function addWord(word, segment, language) {
-      kit.dialog('Keep this word for review', s, ({ root: body, actions, signal: ds, run, close }) => {
-        const term = kit.field(body, 'Word or phrase', word.replace(/^[\s.,;:!?"'«»“”()\[\]،؛؟־׃]+|[\s.,;:!?"'«»“”()\[\]،؛؟׃]+$/gu, '')); term.dir = 'auto';
-        const reading = kit.field(body, 'Pronunciation (optional)', '');
-        const meaning = kit.field(body, 'Meaning', ''); meaning.setAttribute('data-plugin-initial-focus', '');
-        body.append(Object.assign(el('p', 'cr-input-target', segment.target), { dir: 'auto' }));
-        if (segment.meaning) body.append(el('p', 'cr-muted', segment.meaning));
-        kit.button(actions, 'Add to review', run(async () => {
-          if (!term.value.trim() || !meaning.value.trim()) throw new Error('Give the word and its meaning.');
-          await ctx.call('add-item', { courseId: course.id, item: { kind: 'vocab', prompt: meaning.value.trim(), answer: term.value.trim(), fields: { term: term.value.trim(), meaning: meaning.value.trim(), ...(reading.value.trim() ? { reading: reading.value.trim() } : {}), example: segment.target, ...(segment.meaning ? { exampleMeaning: segment.meaning } : {}), ...(language ? { language } : {}) } } });
-          onChanged?.(); close();
-        }), ds, { variant: 'default' });
-      });
+    const STATUS = { new: 'New to you', learning: 'Learning', familiar: 'Familiar', known: 'Known' };
+    const bare = text => text.replace(/^[\s.,;:!?"'«»“”()\[\]،؛؟־׃]+|[\s.,;:!?"'«»“”()\[\]،؛؟׃]+$/gu, '');
+    let openPanel = null;
+    /** The word panel: what the word means, and what to do with it. Opens under the line it was tapped in. */
+    function wordPanel(row, span, word, segment, language) {
+      openPanel?.close();
+      const panel = el('div', 'cr-word-panel'), ps = lifetime(s);
+      const close = () => { ps.abort(); panel.remove(); span.classList.remove('cr-word-open'); if (openPanel?.panel === panel) openPanel = null; };
+      openPanel = { panel, close }; span.classList.add('cr-word-open'); row.append(panel);
+      const head = el('div', 'cr-word-head'); panel.append(head);
+      head.append(Object.assign(el('span', 'cr-word-term', bare(word.text)), { dir: 'auto' }), el('span', `cr-word-status cr-status-${word.status}`, word.marked ? 'Marked as known' : STATUS[word.status]));
+      if (speech.enabled()) speech.playButton(head, kit, () => ({ text: bare(word.text), language }), ps.signal, { label: 'Play' });
+      const problem = Object.assign(el('p', 'cr-error'), { role: 'alert' });
+      const guard = action => async () => { problem.textContent = ''; try { await action(); } catch (cause) { if (!ps.signal.aborted) problem.textContent = message(cause); } };
+      const actions = el('div', 'cr-actions cr-word-actions');
+      if (word.item) {
+        // Already in the review list: show it, nothing to decide.
+        const line = el('p', 'cr-word-meaning'); line.append(Object.assign(el('span', 'cr-input-target', word.item.term), { dir: 'auto' }), word.item.reading ? ` (${word.item.reading})` : '', ` — ${word.item.meaning}`, word.item.form ? ` · ${word.item.form}` : '');
+        panel.append(line, el('p', 'cr-muted', `In your review list · ${STATUS[word.item.stage === 'new' ? 'learning' : word.item.stage]}${word.item.stage === 'new' ? ', not started' : ''}`));
+      } else {
+        const gloss = word.gloss ?? null;
+        const meaning = el('input', 'cr-input'), reading = el('input', 'cr-input');
+        meaning.placeholder = 'Meaning'; meaning.setAttribute('aria-label', 'Meaning'); meaning.value = gloss?.meaning ?? '';
+        reading.placeholder = 'Pronunciation (optional)'; reading.setAttribute('aria-label', 'Pronunciation'); reading.value = gloss?.reading ?? '';
+        const fields = el('div', 'cr-word-fields'); fields.append(meaning, reading); panel.append(fields);
+        if (gloss?.base) panel.append(el('p', 'cr-muted', `Dictionary form: ${gloss.base}`));
+        if (!gloss) {
+          const look = kit.button(actions, 'Look up', guard(async () => {
+            look.update({ label: 'Looking up…', disabled: true });
+            try { await ctx.call('input-lookup', { readingId, words: [word.text] }); await reload(word.key); } finally { if (!ps.signal.aborted) look.update({ label: 'Look up', disabled: false }); }
+          }), ps.signal, { title: 'Ask your planning model what this word means here (one model call)' });
+        }
+        kit.button(actions, 'Keep for review', guard(async () => {
+          if (!meaning.value.trim()) throw new Error('Give the meaning first, or use Look up.');
+          const term = bare(word.text);
+          await ctx.call('add-item', { courseId: course.id, item: { kind: 'vocab', prompt: meaning.value.trim(), answer: term, fields: { term, meaning: meaning.value.trim(), ...(reading.value.trim() ? { reading: reading.value.trim() } : {}), example: segment.target, ...(segment.meaning ? { exampleMeaning: segment.meaning } : {}), ...(language ? { language } : {}) } } });
+          onChanged?.(); await reload();
+        }), ps.signal, { variant: 'default', title: 'Add it to your review list with this line as its example' });
+        if (word.status === 'new') kit.button(actions, 'I know this', guard(async () => { await ctx.call('input-mark-known', { readingId, words: [word.text] }); onChanged?.(); await reload(); }), ps.signal, { title: 'Stop marking this word as new, in every text of this course. No review card is made.' });
+        else if (word.marked) kit.button(actions, 'Not known after all', guard(async () => { await ctx.call('input-mark-known', { readingId, words: [word.text], known: false }); onChanged?.(); await reload(word.key); }), ps.signal, { variant: 'ghost' });
+      }
+      kit.button(actions, 'Close', close, ps.signal, { variant: 'ghost' });
+      panel.append(actions, problem);
+      panel.querySelector('input')?.focus({ preventScroll: true });
+    }
+    /** Read the text again after a change, keeping the place; `reopen` opens the panel of that word again. */
+    async function reload(reopen) {
+      const top = container.scrollTop, value = await ctx.call('input-open', { readingId });
+      if (s.aborted) return;
+      openPanel = null; draw(value); container.scrollTop = top;
+      if (reopen) root.querySelector(`.cr-word[data-key="${CSS.escape(reopen)}"]`)?.click();
     }
 
-    function draw({ reading, coverage, meta }) {
+    function draw({ reading, coverage, meta, unglossed }) {
       root.replaceChildren();
       const language = reading.language || course.language || '';
       root.append(el('p', 'cr-muted', `${course.title} · ${SOURCE_NAME[reading.source] ?? reading.source}`), el('h2', 'cr-quiz-title', reading.title));
@@ -224,6 +262,9 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
       const info = el('p', 'cr-muted'); root.append(info);
       info.append(`${reading.segments.length} line${reading.segments.length === 1 ? '' : 's'} · ${coverage.words} words`);
       if (grade) info.append(' · ', el('span', grade[1], `${grade[0]} (${percent(coverage.share)} known)`));
+      if (meta.listens) info.append(` · heard ${meta.listens} time${meta.listens === 1 ? '' : 's'}`);
+      const legend = el('p', 'cr-muted cr-reader-legend'); root.append(legend);
+      legend.append(el('span', 'cr-word-new', 'new'), ' ', el('span', 'cr-word-learning', 'learning'), ' ', el('span', 'cr-word-familiar', 'familiar'), ' · known words are left plain · tap a word for its meaning');
       const controls = el('div', 'cr-actions cr-reader-controls'); root.append(controls);
       let showMeaning = false, showReading = false;
       const hasMeaning = reading.segments.some(x => x.meaning), hasReading = reading.segments.some(x => x.reading);
@@ -231,6 +272,31 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
       const sync = () => { lines.classList.toggle('cr-show-meaning', showMeaning); lines.classList.toggle('cr-show-reading', showReading); };
       if (hasMeaning) { const b = kit.button(controls, 'Show all translations', () => { showMeaning = !showMeaning; b.update({ label: showMeaning ? 'Hide translations' : 'Show all translations' }); sync(); }, s); }
       if (hasReading) { const b = kit.button(controls, 'Show pronunciation', () => { showReading = !showReading; b.update({ label: showReading ? 'Hide pronunciation' : 'Show pronunciation' }); sync(); }, s); }
+      let plain = false;
+      const marks = kit.button(controls, 'Hide colours', () => { plain = !plain; lines.classList.toggle('cr-plain', plain); marks.update({ label: plain ? 'Show colours' : 'Hide colours' }); }, s, { variant: 'ghost' });
+      if (unglossed) {
+        const look = kit.button(controls, `Look up ${unglossed} new word${unglossed === 1 ? '' : 's'}`, safe(async () => {
+          look.update({ label: 'Looking up…', disabled: true });
+          try { await ctx.call('input-lookup', { readingId }); await reload(); } finally { if (!s.aborted) look.update({ label: `Look up ${unglossed} new word${unglossed === 1 ? '' : 's'}`, disabled: false }); }
+        }), s, { title: 'Ask your planning model for the meaning of every new word in this text (one model call, up to 60 words)' });
+      }
+      // The whole text aloud, line by line: for hearing the same short text many times.
+      if (speech.enabled()) {
+        let playing = null;
+        const all = kit.button(controls, 'Listen to all', safe(async () => {
+          if (playing) { playing.stopped = true; speech.stop(); return; }
+          const run = playing = { stopped: false }, began = Date.now(); all.update({ label: 'Stop' });
+          try {
+            for (const [i, segment] of reading.segments.entries()) {
+              if (run.stopped || s.aborted) break;
+              const row = lines.children[i]; row?.classList.add('cr-line-playing'); row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              try { await speech.speak(segment.target, language); } finally { row?.classList.remove('cr-line-playing'); }
+            }
+            const whole = !run.stopped && !s.aborted;
+            try { await ctx.call('input-progress', { readingId, seconds: 0, listenSeconds: Math.round((Date.now() - began) / 1000), ...(whole ? { listened: true } : {}) }); if (whole) { meta.listens = (meta.listens || 0) + 1; onChanged?.(); } } catch { /* counting is a convenience */ }
+          } finally { playing = null; if (!s.aborted) all.update({ label: 'Listen to all' }); }
+        }), s, { title: 'Play every line in turn' });
+      }
       if (reading.url) { const link = Object.assign(el('a', 'cr-link', 'Open the source'), { href: reading.url, target: '_blank', rel: 'noreferrer noopener' }); controls.append(link); }
 
       for (const segment of reading.segments) {
@@ -240,8 +306,10 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
         const target = el('p', 'cr-reader-target'); target.dir = 'auto'; if (language) target.lang = language;
         (segment.words ?? [{ text: segment.target, known: true }]).forEach((word, i) => {
           if (i) target.append(' ');
-          const span = el('span', word.known ? 'cr-word' : 'cr-word cr-word-new', word.text); span.title = word.known ? 'Keep for review' : 'New to you: keep for review';
-          span.addEventListener('click', () => addWord(word.text, segment, language), { signal: s });
+          if (!word.key) { target.append(word.text); return; }
+          const span = el('span', `cr-word cr-word-${word.status}`, word.text); span.dataset.key = word.key;
+          span.title = word.item ? `${word.item.meaning}${word.item.reading ? ` (${word.item.reading})` : ''}` : word.gloss ? `${word.gloss.meaning}${word.gloss.reading ? ` (${word.gloss.reading})` : ''}` : STATUS[word.status];
+          span.addEventListener('click', () => { if (span.classList.contains('cr-word-open')) openPanel?.close(); else wordPanel(row, span, word, segment, language); }, { signal: s });
           target.append(span);
         });
         row.append(target);

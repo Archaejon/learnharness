@@ -384,6 +384,8 @@ export function activate(ctx) {
         const row = el('div', 'cr-rail-actions'); rail.append(row);
         reviewButtons(row, course, rs, { variant: 'default', icon: icons.next });
         kit.button(row, r.total ? 'Browse and add' : 'Add entries', () => browse(course), rs, r.total ? {} : { variant: 'default' });
+        // A list can be read with too: texts coloured by the words it holds.
+        kit.button(row, 'Read', () => readInput(course), rs, { title: 'Reading practice: texts with your words marked, tap a word for its meaning' });
         path.append(el('p', 'cr-muted', 'A vocabulary list has no lessons. Review it here, or add its words to a course later.'));
         return;
       }

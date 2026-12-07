@@ -123,7 +123,8 @@ test('pasted text: own translation must line up; model translation and written p
   const story = library.readings.find(r => r.title === 'Story');
   assert.equal(story.machine, true); assert.equal(story.source, 'page');
   const opened = await host.call('input-open', { readingId: story.id });
-  assert.deepEqual(opened.reading.segments[0], { target: 'سطر', meaning: 'A line', reading: 'saṭr', unknown: ['سطر'], words: [{ text: 'سطر', known: false }] });
+  assert.deepEqual(opened.reading.segments[0], { target: 'سطر', meaning: 'A line', reading: 'saṭr', unknown: ['سطر'], words: [{ text: 'سطر', key: 'سطر', status: 'new', known: false }] });
+  assert.equal(opened.unglossed, 2);
   assert.match(opened.reading.attribution, /example\.org.*not checked/);
   // A written passage; failure is shown and can be dismissed.
   const first = await host.call('input-generate', { courseId, newWords: 3 });
@@ -141,8 +142,28 @@ test('pasted text: own translation must line up; model translation and written p
   assert.equal(written.title, 'At the market'); assert.equal(written.machine, true);
   const read = await host.call('input-open', { readingId: written.id });
   assert.equal(read.coverage.share, 0.5, 'a written passage is taught material except for its declared new words');
-  assert.deepEqual(read.reading.segments[0].words, [{ text: 'جملة', known: false }, { text: '1', known: true }]);
+  assert.deepEqual(read.reading.segments[0].words, [{ text: 'جملة', key: 'جملة', status: 'new', known: false }, { text: '1', key: '1', status: 'known', known: true }]);
   assert.equal(read.reading.questions.length, 2); assert.deepEqual(read.reading.newWords, [{ term: 'جملة', meaning: 'sentence' }]);
+  // The reader, LingQ-style: look new words up with one model call, keep one for review, tick another off as known.
+  host.answers.push({ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Here: {"words":[{"n":1,"meaning":"a line","reading":"saṭr"},{"n":2,"meaning":"two lines","reading":"saṭrēn","base":"سطر"}]}' }] });
+  assert.deepEqual(await host.call('input-lookup', { readingId: story.id }), { added: 2, left: 0 });
+  assert.match(host.completions.at(-1).context.messages[0].content, /Language: ar-SY[\s\S]*1\. سطر\n2\. سطرين/);
+  let page = await host.call('input-open', { readingId: story.id });
+  assert.deepEqual(page.reading.segments[1].words[0].gloss, { meaning: 'two lines', reading: 'saṭrēn', base: 'سطر' }); assert.equal(page.unglossed, 0); assert.equal(page.reading.glossary, undefined);
+  assert.deepEqual(await host.call('input-lookup', { readingId: story.id }), { added: 0, left: 0 }, 'nothing is asked twice');
+  await host.call('add-item', { courseId, item: { kind: 'vocab', prompt: 'a line', answer: 'سطر', fields: { term: 'سطر', meaning: 'a line', reading: 'saṭr', language: 'ar-SY' } } });
+  await host.call('input-mark-known', { readingId: story.id, words: ['سطرين،'] });
+  page = await host.call('input-open', { readingId: story.id });
+  assert.equal(page.reading.segments[0].words[0].status, 'learning'); assert.equal(page.reading.segments[0].words[0].item.meaning, 'a line');
+  assert.deepEqual([page.reading.segments[1].words[0].status, page.reading.segments[1].words[0].marked], ['known', true]);
+  assert.equal(page.coverage.share, 0.5, 'a card that has not been reviewed yet does not count as held; a word ticked off does');
+  await host.call('input-mark-known', { readingId: story.id, words: ['سطرين'], known: false });
+  assert.equal((await host.call('input-open', { readingId: story.id })).reading.segments[1].words[0].status, 'new');
+  // Words read and listening are counted.
+  await host.call('input-progress', { readingId: story.id, seconds: 30, finished: true });
+  await host.call('input-progress', { readingId: story.id, seconds: 0, listened: true, listenSeconds: 12 });
+  library = await host.call('input-library', { courseId });
+  assert.deepEqual([library.wordsRead, library.listens, library.listenSeconds], [2, 1, 12]);
   // Deleting the course removes its readings and their files.
   await host.call('delete-course', { courseId });
   assert.deepEqual(fs.readdirSync(path.join(host.dataDirectory, 'readings')), []);

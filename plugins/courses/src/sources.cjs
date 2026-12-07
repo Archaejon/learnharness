@@ -73,6 +73,10 @@ function holds(word, known) {
   }
   return false;
 }
+/** The word without one attached particle or article, or null when it carries none. */
+function stripParticle(word) {
+  return ARTICLE.test(word) ? word.replace(ARTICLE, '') : CLITICS.test(word) ? word.replace(CLITICS, '') : null;
+}
 /** The script a language is normally written in, as a test for "is this sentence in that script". */
 function scriptOf(tag) {
   const language = String(tag ?? '').toLowerCase().split('-')[0];
@@ -245,4 +249,4 @@ function createSources({ fetch: fetchLike = globalThis.fetch, signal, retryDelay
   return { sefaria, sefariaNames, quran, tatoeba, page };
 }
 
-module.exports = { createSources, cleanSefaria, pageText, tokens, coverage, holds, scriptOf, tatoebaCode, sourcesFor, decodeEntities, MAX_SEGMENTS };
+module.exports = { createSources, cleanSefaria, pageText, tokens, coverage, holds, stripParticle, scriptOf, tatoebaCode, sourcesFor, decodeEntities, MAX_SEGMENTS };

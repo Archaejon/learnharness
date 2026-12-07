@@ -129,6 +129,18 @@ Typed answers (trainer and quiz) are compared without case, punctuation, Latin d
 
 The item browser's **Import vocabulary…** dialog takes pasted lines or an Anki deck package (`.apkg`). For a package the learner picks the deck and note type, then says which field holds the word, the meaning and (optionally) the transliteration, example and example meaning; each note becomes one vocabulary item, and words already in the list are skipped. `plugins/courses/src/anki.cjs` reads the package (a ZIP holding a SQLite collection, opened with `node:sqlite`) in the plugin backend. Limits: the file may be at most 20 MB; audio and images are not imported; Anki's scheduling history is not carried over, so every imported item starts as new; card templates are ignored, so a note with several cards is still one item; formatting is reduced to plain text and cloze deletions to their answers; at most 5,000 notes are imported at a time.
 
+## The reader: words coloured by how well you know them
+
+Reading practice (the Read tile of a unit, the Reading button of a course, and now the Read button of a vocabulary list) follows the LingQ and Sluka idea: read a lot, look up only what blocks you, and let the next text be the review.
+
+- **Colours.** Every word of a text is new (blue: not in your list and not met in a finished text), learning (strong yellow: in your review list, new or being learned), familiar (pale yellow: in review, not yet stable) or known (plain). Arabic and Hebrew words with an attached particle or article are matched to the word underneath. "Hide colours" turns the marking off.
+- **Tap a word.** A panel opens under the line. A word from your list shows its meaning, pronunciation and form. Any other word offers: **Look up** (one call to the planning model for the meaning in this text, a transliteration and the dictionary form), **Keep for review** (adds it to the review list with the line as its example, which also makes it a cloze card) and **I know this** (stops marking it as new in every text of the course; no card is made, and it can be undone).
+- **Look up all new words.** One model call glosses up to 60 new words of the text; the meanings are stored with the text and appear when a word is tapped or hovered.
+- **Listen to all.** With a voice configured, the whole text is played line by line, for hearing the same short text many times. Each complete play is counted ("heard 7 times").
+- **Counters.** The reading page shows texts read, minutes of reading, words read (the words of every finished text), words held and minutes listened.
+
+Marking a text as read still makes all its words count as met, as before. Words ticked off as known live in `wordMarks` in the plugin state; glosses live in the reading's own file.
+
 ## Cloze: sentences with one word missing
 
 Whole sentences are practised cloze-style; single words keep the card review above.
