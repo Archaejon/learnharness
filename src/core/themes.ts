@@ -65,7 +65,16 @@ export interface ThemeFile {
 	name: string;
 	mode: ThemeMode;
 	colors: ThemeColors;
+	/** Optional: more than a palette. A skin swaps typefaces and adds texture,
+	 *  ornament and its own drawing of the knowledge graph (app/skins/). Absent
+	 *  = colors only, as every theme was before skins. */
+	skin?: ThemeSkin;
 }
+/** The skins the app ships. `arcana`: manuscript serifs, a star-field or
+ *  vellum ground (by mode), gilded rules, and the graph as a star chart. */
+export const THEME_SKINS = ["arcana"] as const;
+export type ThemeSkin = (typeof THEME_SKINS)[number];
+export const isThemeSkin = (value: unknown): value is ThemeSkin => THEME_SKINS.includes(value as ThemeSkin);
 
 /** A theme in the catalog: a preset (`builtin`) or an imported file,
  *  addressed by its slug id. */
@@ -100,7 +109,8 @@ export function parseThemeFile(raw: unknown): { ok: true; theme: ThemeFile } | {
 		if (!isHex(c[key])) return { ok: false, error: `colors.${key} must be a #hex color` };
 		colors[key] = c[key];
 	}
-	return { ok: true, theme: { name: r.name.trim(), mode: r.mode, colors } };
+	// An unknown skin is ignored, not an error: the palette still imports.
+	return { ok: true, theme: { name: r.name.trim(), mode: r.mode, colors, ...(isThemeSkin(r.skin) ? { skin: r.skin } : {}) } };
 }
 
 /** The sanitizer form: the theme, or null when anything is off. */
@@ -125,8 +135,8 @@ export function isThemeId(value: unknown): value is string {
 	return typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) && value.length <= 64;
 }
 
-function builtin(name: string, mode: ThemeMode, c: ThemeColors): Theme {
-	return { id: themeIdFromName(name), name, mode, colors: c, builtin: true };
+function builtin(name: string, mode: ThemeMode, c: ThemeColors, skin?: ThemeSkin): Theme {
+	return { id: themeIdFromName(name), name, mode, colors: c, builtin: true, ...(skin ? { skin } : {}) };
 }
 
 /** The presets, in grid order. Default = the app's original dark palette
@@ -203,6 +213,18 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 		accent: "#61afef", bold: "#c882e7", italic: "#a3b8ef", code: "#e7c787",
 		error: "#e06c75", success: "#98c379", warning: "#e7c787",
 	}),
+	// The two skinned presets (2026-12): midnight indigo with gilt, and
+	// vellum with rubric red and lapis. Colors alone work without the skin.
+	builtin("Arcana", "dark", {
+		background: "#0d0f1f", surface: "#161a31", border: "#3d3857", text: "#ebe3cf", textMuted: "#9c94ae",
+		accent: "#c9a24b", bold: "#e8c66c", italic: "#b9a3e3", code: "#7fc7c0",
+		error: "#d9625b", success: "#9cc98a", warning: "#e0a84a",
+	}, "arcana"),
+	builtin("Vellum", "light", {
+		background: "#efe5cc", surface: "#e6d9b8", border: "#c4b185", text: "#33281b", textMuted: "#78674d",
+		accent: "#8c2a2a", bold: "#6f1d1d", italic: "#2c4a7c", code: "#75560f",
+		error: "#a8322a", success: "#4d6b2f", warning: "#a06c14",
+	}, "arcana"),
 ];
 
 /** The app's original dark palette, and the fallback for a missing id. */
@@ -289,5 +311,5 @@ export function themeVars(c: ThemeColors, mode: ThemeMode): Record<string, strin
 /** Export: the active theme with every override applied — importing the
  *  file back reproduces exactly what is on screen. */
 export function exportThemeFile(theme: ThemeFile, appearance: AppearanceSettings | undefined): ThemeFile {
-	return { name: theme.name, mode: theme.mode, colors: effectiveColors(theme, appearance) };
+	return { name: theme.name, mode: theme.mode, colors: effectiveColors(theme, appearance), ...(theme.skin ? { skin: theme.skin } : {}) };
 }

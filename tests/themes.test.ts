@@ -58,6 +58,20 @@ describe("theme files — the import validator", () => {
 });
 
 describe("presets", () => {
+	it("a skin survives import, export and a round trip; an unknown skin is dropped, not refused", () => {
+		const arcana = BUILTIN_THEMES.find((t) => t.id === "arcana")!;
+		assert.equal(arcana.skin, "arcana");
+		assert.equal(BUILTIN_THEMES.find((t) => t.id === "vellum")!.skin, "arcana");
+		assert.equal(BUILTIN_THEMES.filter((t) => t.skin).length, 2, "no other preset changed");
+		const exported = exportThemeFile(arcana, undefined);
+		assert.equal(exported.skin, "arcana");
+		assert.deepEqual(sanitizeThemeFile(JSON.parse(JSON.stringify(exported))), exported);
+		const odd = sanitizeThemeFile({ ...exported, skin: "neon" });
+		assert.ok(odd);
+		assert.equal("skin" in odd!, false);
+		assert.equal("skin" in exportThemeFile(BUILTIN_THEMES[0]!, undefined), false);
+	});
+
 	it("every preset is a valid theme file with a unique id matching its name", () => {
 		const ids = new Set<string>();
 		for (const t of BUILTIN_THEMES) {
@@ -69,7 +83,7 @@ describe("presets", () => {
 		}
 		assert.deepEqual([...ids], [
 			"default", "catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha",
-			"rose-pine", "rose-pine-dawn", "gruvbox-dark", "ivory", "pastel", "nvchad-onedark",
+			"rose-pine", "rose-pine-dawn", "gruvbox-dark", "ivory", "pastel", "nvchad-onedark", "arcana", "vellum",
 		]);
 	});
 

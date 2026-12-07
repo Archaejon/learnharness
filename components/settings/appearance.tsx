@@ -189,7 +189,10 @@ export function AppearanceProvider({
 		const root = document.documentElement;
 		root.classList.toggle("dark", mode === "dark");
 		root.classList.toggle("light", mode === "light");
-	}, [mode, initialTheme.mode]);
+		// A skinned theme marks <html>; app/skins/*.css hangs everything off it.
+		if (activeTheme.skin) root.dataset.skin = activeTheme.skin;
+		else delete root.dataset.skin;
+	}, [mode, initialTheme.mode, activeTheme.skin]);
 
 	// The vars apply on every change — stringified as the change signal.
 	const vars = useMemo(() => appearanceVars(appearance, activeTheme), [appearance, activeTheme]);

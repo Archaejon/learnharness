@@ -156,6 +156,10 @@ export interface CanvasData {
 	colors: CanvasColors;
 	/** Body font family (labels must match the app typography). */
 	fontFamily: string;
+	/** A skinned theme's own drawing of the graph (src/core/themes.ts).
+	 *  "arcana": a star chart: dots are four-pointed stars over an engraved
+	 *  dial in `gilt`. Absent = the base drawing, exactly. */
+	skin?: { id: "arcana"; gilt: string };
 }
 
 export interface RendererCallbacks {
@@ -524,6 +528,19 @@ export function pickNearest<T extends { id: string; x: number; y: number }>(
 // ─── Canvas text helpers (ported verbatim) ─────────────────────────────────
 
 /** "#rrggbb" + alpha → "rgba(...)". */
+/** A four-pointed star (the chart-maker's mark), as one closed subpath. */
+function starPath(path: Path2D, x: number, y: number, r: number): void {
+	const outer = r * 1.75;
+	const inner = r * 0.5;
+	path.moveTo(x, y - outer);
+	for (let i = 1; i < 8; i++) {
+		const radius = i % 2 === 0 ? outer : inner;
+		const angle = -Math.PI / 2 + (i * Math.PI) / 4;
+		path.lineTo(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius);
+	}
+	path.closePath();
+}
+
 function rgbaFromHex(hex: string, alpha: number): string {
 	const r = Number.parseInt(hex.slice(1, 3), 16);
 	const g = Number.parseInt(hex.slice(3, 5), 16);
@@ -1279,6 +1296,10 @@ export class GraphCanvasRenderer {
 				path = statePaths.get(n.state) ?? new Path2D();
 				statePaths.set(n.state, path);
 			}
+			// The star chart draws what is held as stars; what is not yet
+			// held stays a ring, so the two read apart at a glance.
+			const lit = !layered || !n.state || n.state === "known" || n.state === "before" || n.state === "shaky";
+			if (data.skin?.id === "arcana" && lit) { starPath(path, n.x, n.y, nodeR); continue; }
 			path.moveTo(n.x + nodeR, n.y);
 			path.arc(n.x, n.y, nodeR, 0, Math.PI * 2);
 		}
@@ -1695,6 +1716,55 @@ export class GraphCanvasRenderer {
 		ctx.restore();
 	}
 
+	/** The Arcana skin's backdrop: an engraved dial behind the graph, sized to
+	 *  the graph's extent and moving with it. Rings, a graduated limb, twelve
+	 *  houses and a hexagram at the centre. Hairlines of constant width on
+	 *  screen; pure ornament, never picked. */
+	private drawSkyChart(ctx: CanvasRenderingContext2D, gilt: string, k: number): void {
+		if (!this.worldBBox || !Number.isFinite(this.worldBBox.minX)) return;
+		const { minX, maxX, minY, maxY } = this.worldBBox;
+		const cx = (minX + maxX) / 2;
+		const cy = (minY + maxY) / 2;
+		const R = Math.max(Math.hypot(maxX - minX, maxY - minY) / 2, 60) * 1.18;
+		const hair = 1 / k;
+		ctx.save();
+		ctx.lineWidth = hair;
+		ctx.strokeStyle = rgbaFromHex(gilt, 0.2);
+		ctx.beginPath();
+		for (const r of [R, R * 0.972, R * 0.66, R * 0.33]) {
+			ctx.moveTo(cx + r, cy);
+			ctx.arc(cx, cy, r, 0, Math.PI * 2);
+		}
+		// The graduated limb: a tick every 5°, longer at every house.
+		for (let i = 0; i < 72; i++) {
+			const a = (i * Math.PI) / 36;
+			const from = i % 6 === 0 ? R * 0.93 : R * 0.955;
+			ctx.moveTo(cx + Math.cos(a) * from, cy + Math.sin(a) * from);
+			ctx.lineTo(cx + Math.cos(a) * R * 0.972, cy + Math.sin(a) * R * 0.972);
+		}
+		ctx.stroke();
+		ctx.strokeStyle = rgbaFromHex(gilt, 0.1);
+		ctx.beginPath();
+		// Twelve houses, from the inner ring to the limb.
+		for (let i = 0; i < 12; i++) {
+			const a = (i * Math.PI) / 6 + Math.PI / 12;
+			ctx.moveTo(cx + Math.cos(a) * R * 0.33, cy + Math.sin(a) * R * 0.33);
+			ctx.lineTo(cx + Math.cos(a) * R * 0.93, cy + Math.sin(a) * R * 0.93);
+		}
+		// Two interlaced triangles inside the inner ring.
+		for (const turn of [-Math.PI / 2, Math.PI / 2]) {
+			for (let i = 0; i <= 3; i++) {
+				const a = turn + (i * 2 * Math.PI) / 3;
+				const x = cx + Math.cos(a) * R * 0.33;
+				const y = cy + Math.sin(a) * R * 0.33;
+				if (i === 0) ctx.moveTo(x, y);
+				else ctx.lineTo(x, y);
+			}
+		}
+		ctx.stroke();
+		ctx.restore();
+	}
+
 	private draw(): void {
 		this.dirty = false;
 		const data = this.data;
@@ -1729,6 +1799,8 @@ export class GraphCanvasRenderer {
 		const nodeAlpha = labelAlpha(ratio, settings.labelZoom);
 		const regionAlpha = 1 - nodeAlpha;
 		const { nodeR, glowOuter } = this.world;
+
+		if (data.skin?.id === "arcana") this.drawSkyChart(ctx, data.skin.gilt, k);
 
 		// 1. Cluster regions: one tiny world-space bitmap blit. The upscale
 		//    blur is the region softness; adjacent cluster tints blend

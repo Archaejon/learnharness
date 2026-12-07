@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
-import { JetBrains_Mono, Source_Sans_3 } from "next/font/google";
+import { Cinzel, Cormorant_Garamond, EB_Garamond, JetBrains_Mono, Source_Sans_3 } from "next/font/google";
 import { connection } from "next/server";
 import "katex/dist/katex.min.css";
 import "./globals.css";
+import "./skins/arcana.css";
 import { AppShell, SidebarProvider } from "@/components/sidebar";
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
@@ -15,6 +16,11 @@ import { readThemeBoot } from "@/src/server";
 // Serif (the bundled lh-cmu @font-face in globals.css — no CDN).
 const ui = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
 const prose = Source_Sans_3({ subsets: ["latin"], variable: "--font-sans3" });
+// The Arcana skin's faces (app/skins/arcana.css). Not preloaded: only a skinned
+// theme uses them, so other themes never fetch them.
+const garamond = EB_Garamond({ subsets: ["latin", "latin-ext", "greek"], variable: "--font-garamond", preload: false });
+const cormorant = Cormorant_Garamond({ subsets: ["latin", "latin-ext"], weight: ["500", "600", "700"], variable: "--font-cormorant", preload: false });
+const cinzel = Cinzel({ subsets: ["latin"], variable: "--font-cinzel", preload: false });
 
 export const metadata: Metadata = {
 	title: "Learning Harness",
@@ -31,7 +37,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	return (
 		<html
 			lang="en"
-			className={`${theme.mode} ${ui.variable} ${prose.variable}`}
+			className={`${theme.mode} ${ui.variable} ${prose.variable} ${garamond.variable} ${cormorant.variable} ${cinzel.variable}`}
+			data-skin={theme.skin}
 			style={vars as React.CSSProperties}
 			suppressHydrationWarning
 		>

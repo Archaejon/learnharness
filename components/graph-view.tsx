@@ -1052,7 +1052,7 @@ export function GraphView({
 	const interactions = useInteractionLayers();
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
 	const cardRef = useRef<HTMLDivElement | null>(null);
-	const { resolvedMode, colors } = useAppearance();
+	const { resolvedMode, colors, activeTheme } = useAppearance();
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [selected, setSelected] = useState<Selection | null>(null);
 	// The latest snapshot for the renderer's click callbacks (they are
@@ -1164,9 +1164,11 @@ export function GraphView({
 	// With every switch off this IS the snapshot (same object), so the base
 	// graph is untouched. Stored truth (propositions, chains) is never read
 	// from here.
-	const layerToggles = settings.layers;
+	// By value: a slider elsewhere in the settings must not rebuild the overlay.
+	const { known: layerKnown, ahead: layerAhead, beyond: layerBeyond } = settings.layers;
+	const layerToggles = useMemo(() => ({ known: layerKnown, ahead: layerAhead, beyond: layerBeyond }), [layerKnown, layerAhead, layerBeyond]);
 	const overlay = useMemo(() => snapshot ? augmentGraph(snapshot, layers, layerToggles) : null,
-		[snapshot, layers, layerToggles.known, layerToggles.ahead, layerToggles.beyond]); // eslint-disable-line react-hooks/exhaustive-deps
+		[snapshot, layers, layerToggles]);
 	const view = overlay?.snapshot ?? null;
 	const overlayRef = useRef(overlay);
 	overlayRef.current = overlay;
@@ -1590,14 +1592,16 @@ export function GraphView({
 				hoverText: tokenHex("--foreground"),
 				clusterLightness: CLUSTER_LIGHTNESS[resolvedMode],
 				...(states.size > 0 ? { states: {
-					known: tokenHex("--success"), shaky: tokenHex("--warning"),
+					// On the star chart what you know is gilt, like the chart itself.
+					known: tokenHex(activeTheme.skin === "arcana" ? "--lh-accent" : "--lh-success"), shaky: tokenHex("--lh-warning"),
 					next: tokenHex("--primary"), ahead: tokenHex("--muted-foreground"),
 				} } : {}),
 			},
 			// Match the app typography (Geist via the body's stack).
 			fontFamily: getComputedStyle(document.body).fontFamily,
+			...(activeTheme.skin === "arcana" ? { skin: { id: "arcana" as const, gilt: tokenHex("--lh-accent") } } : {}),
 		});
-	}, [view, isEmpty, resolvedMode, colors]);
+	}, [view, isEmpty, resolvedMode, colors, activeTheme.skin]);
 
 	// Feed #2 — settings: just marks the frame dirty. No rebuild, no
 	// re-layout, no camera touch (the whole point of the new renderer).

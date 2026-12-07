@@ -48,7 +48,7 @@ export const themeStore: ThemeStore = {
 	writeTheme(id: string, theme: ThemeFile): void {
 		if (!isThemeId(id) || isBuiltinThemeId(id)) throw new Error(`Invalid custom theme id "${id}"`);
 		fs.mkdirSync(THEMES_DIR, { recursive: true });
-		const file: ThemeFile = { name: theme.name, mode: theme.mode, colors: theme.colors };
+		const file: ThemeFile = { name: theme.name, mode: theme.mode, colors: theme.colors, ...(theme.skin ? { skin: theme.skin } : {}) };
 		writeFileAtomicSync(fileFor(id), `${JSON.stringify(file, null, "\t")}\n`);
 	},
 

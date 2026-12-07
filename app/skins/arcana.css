@@ -1,0 +1,219 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   The Arcana skin: a theme that is more than a palette.
+
+   Everything here hangs off <html data-skin="arcana">, set only while a
+   theme with `"skin": "arcana"` is active (src/core/themes.ts). No rule in
+   this file applies to any other theme. Colors still come from the theme's
+   twelve tokens, so color overrides and custom palettes keep working; the
+   skin adds typefaces, a ground (star field when dark, vellum when light),
+   gilded rules and ornament. The knowledge graph's own drawing for the skin
+   is in components/graph-canvas.ts (drawSkyChart).
+   ───────────────────────────────────────────────────────────────────────── */
+
+html[data-skin="arcana"] {
+	/* Typefaces: Garamond for reading and controls, Cormorant for titles,
+	   Cinzel (inscriptional capitals) for small labels. Code stays mono. */
+	--font-ui: var(--font-garamond), "EB Garamond", Garamond, "Iowan Old Style", Georgia, serif;
+	--font-prose: var(--font-garamond), "EB Garamond", Garamond, "Iowan Old Style", Georgia, serif;
+	--font-title: var(--font-cormorant), "Cormorant Garamond", var(--font-garamond), Georgia, serif;
+	--arcana-caps: var(--font-cinzel), "Cinzel", var(--font-garamond), Georgia, serif;
+	/* The gilt: the theme's accent, at the strengths the rules below use. */
+	--arcana-gilt: var(--lh-accent);
+	--arcana-gilt-soft: color-mix(in oklab, var(--lh-accent) 45%, transparent);
+	--arcana-gilt-faint: color-mix(in oklab, var(--lh-accent) 18%, transparent);
+	/* Garamond's small x-height reads a size smaller than the mono it replaces. */
+	font-size: 106.25%;
+	/* Lining figures: old-style ones turn "1.1.1" into "I.I.I" in titles. */
+	font-feature-settings: "liga", "kern", "lnum";
+}
+
+/* ── the ground ─────────────────────────────────────────────────────────── */
+
+/* Night: deep indigo with two faint nebulae and three sizes of star, each a
+   tiling of radial dots at a different pitch so the field never looks ruled. */
+html[data-skin="arcana"].dark body {
+	background-color: var(--background);
+	background-image:
+		radial-gradient(1px 1px at 12% 18%, rgb(255 244 214 / 0.85) 50%, transparent 51%),
+		radial-gradient(1px 1px at 63% 41%, rgb(255 244 214 / 0.6) 50%, transparent 51%),
+		radial-gradient(1.5px 1.5px at 82% 77%, rgb(255 236 190 / 0.75) 50%, transparent 51%),
+		radial-gradient(1px 1px at 34% 86%, rgb(220 226 255 / 0.55) 50%, transparent 51%),
+		radial-gradient(1px 1px at 48% 9%, rgb(220 226 255 / 0.5) 50%, transparent 51%),
+		radial-gradient(1px 1px at 91% 23%, rgb(255 244 214 / 0.45) 50%, transparent 51%),
+		radial-gradient(2px 2px at 27% 52%, rgb(255 232 170 / 0.5) 50%, transparent 51%),
+		radial-gradient(ellipse 60% 45% at 78% 12%, color-mix(in oklab, #6b4fa3 22%, transparent), transparent 70%),
+		radial-gradient(ellipse 55% 50% at 8% 92%, color-mix(in oklab, #1f5a66 20%, transparent), transparent 70%),
+		radial-gradient(ellipse 120% 90% at 50% 40%, transparent 55%, rgb(0 0 0 / 0.45));
+	background-size:
+		311px 293px, 419px 367px, 523px 479px, 367px 431px, 281px 337px, 457px 263px, 613px 571px,
+		100% 100%, 100% 100%, 100% 100%;
+	background-attachment: fixed;
+}
+
+/* Day: vellum. Warm unevenness, a browned edge, and paper grain. */
+html[data-skin="arcana"].light body {
+	background-color: var(--background);
+	background-image:
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.36 0 0 0 0 0.26 0 0 0 0 0.12 0 0 0 0.11 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E"),
+		radial-gradient(ellipse 50% 40% at 22% 18%, rgb(255 250 232 / 0.55), transparent 70%),
+		radial-gradient(ellipse 45% 40% at 85% 80%, rgb(186 150 92 / 0.2), transparent 70%),
+		radial-gradient(ellipse 120% 95% at 50% 45%, transparent 60%, rgb(120 84 40 / 0.28));
+	background-size: 240px 240px, 100% 100%, 100% 100%, 100% 100%;
+	background-attachment: fixed;
+}
+
+/* Film grain over everything when dark (the light ground carries its own).
+   Above the page, below nothing interactive: it never takes a pointer. */
+html[data-skin="arcana"].dark body::after {
+	content: "";
+	position: fixed;
+	inset: 0;
+	z-index: 2147483000;
+	pointer-events: none;
+	opacity: 0.05;
+	mix-blend-mode: soft-light;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Opaque page-colored panels would hide the ground: let it through. */
+html[data-skin="arcana"] .bg-background:not(input, textarea, select, button, [role="dialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]) {
+	background-color: color-mix(in oklab, var(--background) 62%, transparent);
+}
+
+/* ── type ───────────────────────────────────────────────────────────────── */
+
+html[data-skin="arcana"] :where(h1, h2, h3, .font-title) {
+	font-family: var(--font-title);
+	letter-spacing: 0.005em;
+}
+html[data-skin="arcana"] .font-title { font-weight: 700; }
+
+/* Small capital labels (section names, chips, table heads): Cinzel. */
+html[data-skin="arcana"] .uppercase {
+	font-family: var(--arcana-caps);
+	letter-spacing: 0.14em;
+	font-feature-settings: "kern";
+}
+
+/* Numbers that must line up keep lining figures. */
+html[data-skin="arcana"] :where(.tabular-nums, code, pre, kbd, .font-mono, input[type="number"]) {
+	font-feature-settings: "lnum", "tnum";
+}
+
+html[data-skin="arcana"] ::selection {
+	background: color-mix(in oklab, var(--lh-accent) 38%, transparent);
+	color: var(--foreground);
+}
+
+/* ── gilding: rules, frames, controls ───────────────────────────────────── */
+
+/* Cards, popovers and dialogs: a gilt hairline with a second line inside
+   it, the double rule of a ruled manuscript page. */
+html[data-skin="arcana"] :where(.bg-card, .bg-popover, [role="dialog"], [data-slot="card"]):where(.border, .shadow-lg, .shadow-md, .shadow-xl) {
+	border-color: var(--arcana-gilt-soft);
+	box-shadow:
+		inset 0 0 0 3px color-mix(in oklab, var(--card) 100%, transparent),
+		inset 0 0 0 4px var(--arcana-gilt-faint),
+		0 10px 30px -12px rgb(0 0 0 / 0.55);
+}
+html[data-skin="arcana"].light :where(.bg-card, .bg-popover, [role="dialog"], [data-slot="card"]):where(.border, .shadow-lg, .shadow-md, .shadow-xl) {
+	box-shadow:
+		inset 0 0 0 3px var(--card),
+		inset 0 0 0 4px var(--arcana-gilt-faint),
+		0 8px 22px -12px rgb(70 45 15 / 0.45);
+}
+
+/* Structural rules (sidebar edge, headers, section breaks) turn to gilt. */
+html[data-skin="arcana"] :where(.border-r, .border-l, .border-b, .border-t):not(input, textarea, select, button) {
+	border-color: var(--arcana-gilt-faint);
+}
+html[data-skin="arcana"] hr {
+	border: 0;
+	height: 1px;
+	background: linear-gradient(to right, transparent, var(--arcana-gilt-soft) 18%, var(--arcana-gilt-soft) 82%, transparent);
+}
+
+/* A break in lesson prose: a rule with a star at its centre. */
+html[data-skin="arcana"] .lh-prose hr {
+	overflow: visible;
+	position: relative;
+	margin-block: 1.75em;
+}
+html[data-skin="arcana"] .lh-prose hr::after {
+	content: "✦";
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	transform: translate(-50%, -54%);
+	padding-inline: 0.7em;
+	font-size: 0.8em;
+	line-height: 1;
+	color: var(--arcana-gilt);
+	background: var(--background);
+}
+
+/* Lesson headings: titling serif, with a short gilt rule beneath the major ones. */
+html[data-skin="arcana"] .lh-prose :where(h1, h2) {
+	padding-bottom: 0.3em;
+	background: linear-gradient(to right, var(--arcana-gilt-soft), transparent 60%) left bottom / 100% 1px no-repeat;
+}
+html[data-skin="arcana"] .lh-prose blockquote {
+	border-inline-start: 2px solid var(--arcana-gilt-soft);
+	font-style: italic;
+}
+/* The first letter of a lesson's opening paragraph, as a versal. */
+html[data-skin="arcana"] .lh-prose > p:first-of-type::first-letter {
+	font-family: var(--font-title);
+	font-weight: 700;
+	font-size: 2.6em;
+	line-height: 0.9;
+	float: left;
+	padding: 0.06em 0.1em 0 0;
+	color: var(--arcana-gilt);
+}
+
+/* Fields and buttons: a gilt edge on focus and hover instead of a grey one. */
+html[data-skin="arcana"] :where(input, textarea, select):focus-visible {
+	border-color: var(--arcana-gilt);
+	box-shadow: 0 0 0 3px var(--arcana-gilt-faint);
+	outline: none;
+}
+html[data-skin="arcana"] :where(button, [role="button"], [role="tab"], [role="menuitem"]):focus-visible {
+	outline: 1px solid var(--arcana-gilt);
+	outline-offset: 2px;
+}
+html[data-skin="arcana"] :where(button, [role="tab"]):where(.border):hover {
+	border-color: var(--arcana-gilt-soft);
+}
+html[data-skin="arcana"] [role="tab"][aria-selected="true"] {
+	box-shadow: inset 0 -2px 0 var(--arcana-gilt);
+}
+
+/* Scrollbars: thin, gilt on the ground. */
+html[data-skin="arcana"] * {
+	scrollbar-color: var(--arcana-gilt-soft) transparent;
+	scrollbar-width: thin;
+}
+
+/* Progress and meters fill with gilt. */
+html[data-skin="arcana"] :where(progress, meter) { accent-color: var(--lh-accent); }
+html[data-skin="arcana"] .accent-primary { accent-color: var(--lh-accent); }
+
+/* ── plugin surfaces that follow the app's tokens ───────────────────────── */
+
+/* Courses: its headings and labels take the skin's faces; its own palette
+   and artwork are untouched. */
+html[data-skin="arcana"] .cr-root :where(h1, h2, h3, .cr-title) { font-family: var(--font-title); }
+/* Courses sizes its text in px for a mono face; Garamond needs a step more. */
+html[data-skin="arcana"] .cr-root { zoom: 1.08; }
+html[data-skin="arcana"] .cr-root :where(.cr-label, .cr-subheading) {
+	font-family: var(--arcana-caps);
+	letter-spacing: 0.08em;
+	font-size: 0.82em;
+}
+
+/* Less motion, less ornament in motion: nothing here animates. */
+@media (prefers-contrast: more) {
+	html[data-skin="arcana"] body { background-image: none; }
+	html[data-skin="arcana"].dark body::after { display: none; }
+}
