@@ -15,6 +15,7 @@ const { createWords } = require('./words.cjs');
 const { createAsk } = require('./ask.cjs');
 const { createAdvisor } = require('./advisor.cjs');
 const { createVariants } = require('./variants.cjs');
+const { createGraphLayer } = require('./graphlayer.cjs');
 
 const fail = (message) => { throw new Error(message); };
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'interrupted'];
@@ -134,10 +135,12 @@ function activate(ctx) {
   function change(update, courseId) { alive(); const result = store.change(update, courseId); notify(); scheduleRegions(); return result; }
   // The knowledge graph draws one region per session. A course's sessions (the one it grew from,
   // its setup, lessons and examiner sessions) share one region named after the course instead.
-  let regionTimer = null;
+  let regionTimer = null, graphLayer = null; // the learner layer; created once the handlers it needs exist
   function syncRegions() {
     regionTimer = null;
-    if (disposed || ctx.signal.aborted || typeof ctx.learning.setSessionRegion !== 'function') return;
+    if (disposed || ctx.signal.aborted) return;
+    graphLayer?.sync();
+    if (typeof ctx.learning.setSessionRegion !== 'function') return;
     try {
       const s = store.get(), titles = new Map(s.courses.map(c => [c.id, c.title])), wanted = new Map();
       for (const c of s.courses) if (c.sourceChatId) wanted.set(c.sourceChatId, c.id);
@@ -509,6 +512,7 @@ function activate(ctx) {
   createAsk({ ctx, store, register, domain, resolveModel });
   advisor = createAdvisor({ ctx, store, change, register, bound, tool, toolText, sessionIds, chatId, view, autoPlanNext });
 
+  graphLayer = createGraphLayer({ ctx, store, change, register, resolveModel, isDisposed: () => disposed });
   register('get-state', view);
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
   register('list-sessions', () => {

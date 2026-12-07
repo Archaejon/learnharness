@@ -74,6 +74,7 @@ import {
 	type Position,
 } from "@/src/core";
 
+import type { LayerState } from "@/src/core";
 export type { GraphRenderSettings };
 
 // ─── Public data contract ──────────────────────────────────────────────────
@@ -84,6 +85,9 @@ export interface CanvasNode {
 	x: number;
 	y: number;
 	label: string;
+	/** How the learner stands to this dot (a learner layer is on); absent =
+	 *  the base look. */
+	state?: LayerState;
 }
 
 /** One directed edge of the DERIVED view (chains-primary, 2026-09-30):
@@ -133,6 +137,8 @@ export interface CanvasColors {
 	label: string;
 	hoverText: string;
 	clusterLightness: ClusterLightness;
+	/** Learner-layer paints; absent = every dot draws in the base color. */
+	states?: { known: string; shaky: string; next: string; ahead: string };
 }
 
 export interface CanvasData {
@@ -660,6 +666,8 @@ export class GraphCanvasRenderer {
 	private geoVersion = 0; // bump = geometry inputs changed
 	private builtVersion = -1; // version the cache was built at
 	private nodesPath: Path2D | null = null;
+	/** Learner-layer dots, one disc path per state (drawn in drawStates). */
+	private statePaths: Map<LayerState, Path2D> = new Map();
 	private shaftsPath: Path2D = new Path2D();
 	private headsPath: Path2D = new Path2D();
 	private regionCanvas: HTMLCanvasElement | null = null;
@@ -1262,12 +1270,20 @@ export class GraphCanvasRenderer {
 		// Node discs: one Path2D, one fill() per frame. Implication nodes
 		// are pure geometry — never a disc, never a label, never picked.
 		const nodesPath = new Path2D();
+		const statePaths = new Map<LayerState, Path2D>();
+		const layered = data.colors.states !== undefined;
 		for (const n of data.nodes) {
 			if (!isVisible(n.id) || isImpNodeId(n.id)) continue;
-			nodesPath.moveTo(n.x + nodeR, n.y);
-			nodesPath.arc(n.x, n.y, nodeR, 0, Math.PI * 2);
+			let path = nodesPath;
+			if (layered && n.state) {
+				path = statePaths.get(n.state) ?? new Path2D();
+				statePaths.set(n.state, path);
+			}
+			path.moveTo(n.x + nodeR, n.y);
+			path.arc(n.x, n.y, nodeR, 0, Math.PI * 2);
 		}
 		this.nodesPath = nodesPath;
+		this.statePaths = statePaths;
 
 		// Edge shafts + arrowheads (rendering arc, owner 2026-09-30): all
 		// arrows are PLAIN single shafts — the old double-shaft glyph is
@@ -1624,6 +1640,61 @@ export class GraphCanvasRenderer {
 	/** THE draw function: every layer, one frame, one camera. All drawing
 	 *  happens in WORLD coordinates under the camera transform; nothing is
 	 *  recomputed per frame except layer styling. */
+	/** Learner-layer dots. Known = a lit disc with a halo; held beforehand = a
+	 *  dimmer disc inside a ring; shaky = a half-lit disc; next = a bright
+	 *  hollow ring; ahead = a thin hollow ring; beyond = a faint dashed ring. */
+	private drawStates(ctx: CanvasRenderingContext2D, nodeR: number, k: number): void {
+		const paints = this.data?.colors.states;
+		if (!paints || this.statePaths.size === 0) return;
+		const path = (state: LayerState) => this.statePaths.get(state);
+		const hair = 0.75 / k; // never thinner than a visible hairline on screen
+		ctx.save();
+		ctx.lineJoin = "round";
+		const known = path("known");
+		if (known) {
+			ctx.strokeStyle = rgbaFromHex(paints.known, 0.28);
+			ctx.lineWidth = Math.max(nodeR * 1.5, hair);
+			ctx.stroke(known);
+			ctx.fillStyle = paints.known;
+			ctx.fill(known);
+		}
+		const before = path("before");
+		if (before) {
+			ctx.fillStyle = rgbaFromHex(paints.known, 0.6);
+			ctx.fill(before);
+			ctx.strokeStyle = rgbaFromHex(paints.known, 0.2);
+			ctx.lineWidth = Math.max(nodeR * 0.9, hair);
+			ctx.stroke(before);
+		}
+		const shaky = path("shaky");
+		if (shaky) {
+			ctx.fillStyle = rgbaFromHex(paints.shaky, 0.85);
+			ctx.fill(shaky);
+		}
+		const next = path("next");
+		if (next) {
+			ctx.fillStyle = rgbaFromHex(paints.next, 0.18);
+			ctx.fill(next);
+			ctx.strokeStyle = paints.next;
+			ctx.lineWidth = Math.max(nodeR * 0.45, hair);
+			ctx.stroke(next);
+		}
+		const ahead = path("ahead");
+		if (ahead) {
+			ctx.strokeStyle = rgbaFromHex(paints.ahead, 0.75);
+			ctx.lineWidth = Math.max(nodeR * 0.3, hair);
+			ctx.stroke(ahead);
+		}
+		const beyond = path("beyond");
+		if (beyond) {
+			ctx.strokeStyle = rgbaFromHex(paints.ahead, 0.5);
+			ctx.lineWidth = Math.max(nodeR * 0.25, hair);
+			ctx.setLineDash([nodeR * 0.7, nodeR * 0.7]);
+			ctx.stroke(beyond);
+		}
+		ctx.restore();
+	}
+
 	private draw(): void {
 		this.dirty = false;
 		const data = this.data;
@@ -1687,6 +1758,7 @@ export class GraphCanvasRenderer {
 		// 4. Nodes: one cached Path2D, one fill.
 		ctx.fillStyle = data.colors.node;
 		ctx.fill(this.nodesPath);
+		this.drawStates(ctx, nodeR, k);
 
 		// 6. Node labels — one global gate, faded together. World-scaled
 		// with the graph (they grow as you zoom in, Obsidian-style).

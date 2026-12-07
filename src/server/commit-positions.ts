@@ -22,6 +22,8 @@ import type { Position } from "../core/contracts.ts";
 import { deriveView, getGraph } from "../core/graph.ts";
 import { settleGraphLayout } from "../core/layout-settle.ts";
 import { stores } from "./stores.ts";
+import { readGraphLayers } from "../store/graph-layers.ts";
+import { layerNodeId } from "../core/graph-layer.ts";
 import { sessionGrouping } from "../core/session-clusters.ts";
 
 /** Max |x| or |y| accepted — NaN/Infinity clamp here, absurd too. */
@@ -40,7 +42,11 @@ export function commitPositions(input: unknown): Record<string, Position> {
 	// the DERIVED arg_ implication nodes (deriveView of the current graph
 	// — the same derivation the snapshot serves, so ids agree by
 	// construction).
-	const known = new Set(deriveView(getGraph(stores.graphStore)).nodes.map((n) => n.id));
+	const graphIds = deriveView(getGraph(stores.graphStore)).nodes.map((n) => n.id);
+	// Learner-layer dots rest where the learner left them too. They are not
+	// graph records: a later settle drops them and the view seeds them again.
+	const known = new Set(graphIds);
+	for (const layer of readGraphLayers()) for (const node of layer.nodes) known.add(layerNodeId(layer.id, node.id));
 
 	const positions: Record<string, Position> = {};
 	for (const [id, value] of Object.entries(raw)) {
@@ -63,7 +69,7 @@ export function commitPositions(input: unknown): Record<string, Position> {
 	// honest test: some node of the CURRENT view is absent from the
 	// client's payload — proposition or arg_ alike (the old count
 	// comparison broke once args counted as persistable).
-	for (const id of known) {
+	for (const id of graphIds) {
 		if (!(id in positions)) {
 			settleGraphLayout(stores.graphStore, sessionGrouping(stores.chatStore.listChats()).groupOf);
 			break;

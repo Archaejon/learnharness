@@ -32,6 +32,7 @@
  * fine-grained log sliders (user: "very fine tunable... good as they are").
  */
 
+import { DEFAULT_LAYER_TOGGLES, sanitizeLayerToggles, type LayerToggles } from "./graph-layer.ts";
 import {
 	CHARGE_STRENGTH,
 	CLUSTER_PULL_STRENGTH,
@@ -66,6 +67,9 @@ export interface GraphRenderSettings {
 	/** Live-sim physics + inference-depth anchoring. Server-persisted
 	 *  since 2026-09-13 (user request) — was session-only dev state. */
 	physics: PhysicsTuning;
+	/** Learner layers drawn over the graph (core/graph-layer.ts). All off = the
+	 *  base graph, exactly. */
+	layers: LayerToggles;
 }
 
 
@@ -109,6 +113,7 @@ export function sanitizeRenderSettings(raw: unknown): GraphRenderSettings {
 			? { ...sanitizeRegionTuning(r.regions), dilation: DEFAULT_REGION_TUNING.dilation }
 			: sanitizeRegionTuning(r.regions),
 		physics: sanitizePhysicsTuning(r.physics),
+		layers: sanitizeLayerToggles(r.layers),
 	};
 }
 
@@ -270,6 +275,7 @@ export const DEFAULT_RENDER_SETTINGS: GraphRenderSettings = {
 	clusterLabelSize: 14,
 	regions: DEFAULT_REGION_TUNING,
 	physics: DEFAULT_PHYSICS_TUNING,
+	layers: DEFAULT_LAYER_TOGGLES,
 };
 
 // ─── The slider ladders (2026-09-17) ─────────────────────────────────────────

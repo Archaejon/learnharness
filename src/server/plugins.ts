@@ -10,6 +10,7 @@ import { createPluginAgentRecordStore } from "../store/plugin-agent-records.ts";
 import { createPluginTaskRecordStore, readPluginTaskRecord, recoverPluginTaskRecords } from "../store/plugin-task-records.ts";
 import corePluginIds from "../../core-plugins.json";
 import { assertGraphFormat } from "../store/graph-format.ts";
+import { writeGraphLayer } from "../store/graph-layers.ts";
 import { createPluginLearningData } from "./plugin-learning.ts";
 import { createPluginInference } from "./plugin-inference.ts";
 import { createPluginBackgroundTool, recoverPluginBackgroundJob } from "./plugin-background-tools.ts";
@@ -42,7 +43,7 @@ function runtime(): Runtime {
 	if (global.__lhPlugins) return global.__lhPlugins;
 	const learning = createPluginLearningData({
 		directory: PATHS.data, chatStore: stores.chatStore, graphStore: stores.graphStore,
-		isBusy: isTurnRunning, isCompacting: compactionInFlight,
+		isBusy: isTurnRunning, isCompacting: compactionInFlight, writeLayer: writeGraphLayer,
 		readMetadata(name) {
 			assertGraphFormat();
 			try { return JSON.parse(fs.readFileSync(name === "format.json" ? GRAPH_FORMAT_FILE : RENDER_SETTINGS_FILE, "utf8")); }

@@ -122,6 +122,7 @@ describe("sanitizeRenderSettings", () => {
 			clusterLabelSize: 20,
 			regions: DEFAULT_REGION_TUNING,
 			physics: DEFAULT_PHYSICS_TUNING,
+			layers: { known: true, ahead: false, beyond: true },
 		};
 		assert.deepEqual(sanitizeRenderSettings(valid), valid); // every value a ladder member
 	});

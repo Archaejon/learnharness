@@ -9,6 +9,7 @@ export interface PluginLearningDeps {
 	isBusy(id: string): boolean;
 	isCompacting(id: string): boolean;
 	readMetadata(name: "render-settings.json" | "format.json"): unknown;
+	writeLayer?(id: string, layer: unknown | null): void;
 }
 
 /** A deliberately thin, read-only facade. Every read is fresh; this is not a
@@ -40,6 +41,7 @@ export function createPluginLearningData(deps: PluginLearningDeps): PluginLearni
 			if (!label) throw new Error("A region needs a label");
 			deps.chatStore.setChatRegion(id, { id: region.id, label });
 		},
+		setGraphLayer: (id, layer) => { if (!deps.writeLayer) throw new Error("Graph layers are not available"); deps.writeLayer(id, layer); },
 		graph: () => graphSnapshot({ chatStore: deps.chatStore, graphStore: deps.graphStore }),
 		readGraphFile: (name) => {
 			if (!Object.hasOwn(readers, name)) throw new Error("Unknown learning-data file");

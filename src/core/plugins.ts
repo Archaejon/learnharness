@@ -11,6 +11,7 @@ export type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
 export type { ModelCatalogResponse } from "./contracts/models.ts";
 export type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
 import type { ServerEvent } from "./events.ts";
+import type { GraphLayer } from "./graph-layer.ts";
 import type { PluginAgentService, PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
 import type { PluginBackgroundMeta, PluginBackgroundTool, PluginWorkerService } from "./plugin-workers.ts";
 export type * from "./plugin-workers.ts";
@@ -80,6 +81,12 @@ export interface PluginLearningData {
 	 * region id draw as one region under its label), or pass null to give it its
 	 * own region again. The only write this facade makes. */
 	setSessionRegion(id: string, region: { id: string; label: string } | null): void;
+	/** Set (or with null, remove) this owner's learner layer: which sessions the
+	 * learner holds, and outline dots for what they knew beforehand, have yet to
+	 * learn, or have not planned. The graph view overlays it only when the viewer
+	 * switches a layer on; the graph ledgers are never changed. `id` is the
+	 * owner's key (use the plugin id). Invalid layers throw. */
+	setGraphLayer(id: string, layer: Omit<GraphLayer, "id"> | null): void;
 	/** Read the current graph projection and raw records, without a second query
 	 * language. This is not a complete learner-response transcript. */
 	graph(): GraphSnapshot;

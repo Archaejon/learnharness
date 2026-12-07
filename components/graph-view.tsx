@@ -71,8 +71,8 @@ import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImpo
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
 import Link from "next/link";
-import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
+import { augmentGraph, graphFolderIds, graphFolderVisibleIds, incrementalLayout, isLayerNodeId, propositionSessionHref, seedLayerPositions, type GraphCostSummary, type GraphLayer, type GraphLayerAction, type GraphNode, type GraphSnapshot, type LayerState, type LayerToggles } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
@@ -174,6 +174,21 @@ export function graphVisibleIds(snapshot: Pick<GraphSnapshot, "nodes" | "impLink
 export function renameSessionsPatch(snapshot: Pick<GraphSnapshot, "sessions">, id: string, title: string): void {
 	snapshot.sessions[id] = title;
 }
+
+/** The card's line for a dot a learner layer has marked. */
+const LAYER_STATE_TEXT: Record<LayerState, string> = {
+	known: "You know this: taught, and the lesson ended with it secure.",
+	before: "You knew this before the course began.",
+	shaky: "Taught, but not secure yet.",
+	next: "Not taught yet. This is next in line.",
+	ahead: "Not taught yet. It is planned in your course.",
+	beyond: "Outside your courses: suggested as something that adjoins what you are learning.",
+};
+const LAYER_SWITCHES: ReadonlyArray<{ key: keyof LayerToggles; label: string; hint: string }> = [
+	{ key: "known", label: "What I know", hint: "Lit dots: taught and secure, or known before the course" },
+	{ key: "ahead", label: "What I don't know yet", hint: "Hollow dots: planned in a course; amber: taught but shaky" },
+	{ key: "beyond", label: "What I don't know I don't know", hint: "Faint dashed dots: topics outside every course" },
+];
 
 /** Seed positions for nodes the ledger doesn't know yet (hygiene,
  *  2026-09-23 fix wave): they used to fall through to a ?? 0 and dump
@@ -434,9 +449,12 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 function GraphSettingsControl({
 	settings,
 	changeSettings,
+	layersAvailable = false,
 }: {
 	settings: GraphRenderSettings;
 	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
+	/** A plugin has set a learner layer: show its three switches. */
+	layersAvailable?: boolean;
 }) {
 	const [open, setOpen] = useState(false);
 	// Click anywhere outside (or Escape) closes the panel (2026-09-17) —
@@ -478,6 +496,23 @@ function GraphSettingsControl({
 				// distance from the panel's right border.
 				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card/85 p-2.5 shadow-lg backdrop-blur">
 					<div className="flex flex-col gap-2 overflow-y-auto pr-2.5">
+							{layersAvailable && (
+								<div className="flex flex-col gap-1.5 border-b pb-2" data-testid="graph-layer-switches">
+									<div className="text-[11px] font-medium text-foreground">Learner layers</div>
+									{LAYER_SWITCHES.map((item) => (
+										<label key={item.key} title={item.hint} className="flex cursor-pointer items-center justify-between gap-2 text-[11px] text-muted-foreground">
+											<span>{item.label}</span>
+											<input
+												type="checkbox"
+												checked={settings.layers[item.key]}
+												onChange={(e) => changeSettings((cur) => ({ ...cur, layers: { ...cur.layers, [item.key]: e.target.checked } }))}
+												className="accent-primary"
+											/>
+										</label>
+									))}
+									<div className="text-[10px] leading-snug text-muted-foreground/80">All off shows the graph as the base app draws it.</div>
+								</div>
+							)}
 							{/* Size/zoom/region sliders: LADDER-mapped 0-100, step 10 (11
 							    stops, every DEFAULT dead-center at 50, every value a nice
 							    number — src/core/render-settings.ts). Physics keeps the
@@ -833,6 +868,11 @@ export function GraphChromeRow({
 	settings,
 	changeSettings,
 	onOpenChains,
+	layersAvailable = false,
+	layerActions = [],
+	layerStatus = "",
+	layerNote = "",
+	onLayerAction,
 }: {
 	isEmpty: boolean;
 	query: string;
@@ -848,6 +888,13 @@ export function GraphChromeRow({
 	/** Opens the chain table overlay (the chains-overlay plan,
 	 *  2026-09-29). */
 	onOpenChains: () => void;
+	/** Learner layers: whether any exists, the buttons their owners offer
+	 *  while "beyond" is on, and a line of progress or error. */
+	layersAvailable?: boolean;
+	layerActions?: readonly GraphLayerAction[];
+	layerStatus?: string;
+	layerNote?: string;
+	onLayerAction?: (action: GraphLayerAction) => void;
 }) {
 	return (
 		<>
@@ -895,14 +942,32 @@ export function GraphChromeRow({
 			{/* Import notes — its own container (36px, header band); ALWAYS
 			    rendered (the empty-graph ruling above — the entry point). */}
 			<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
-			{!isEmpty && (
+			{(layerActions.length > 0 || layerStatus || layerNote) && (
+				<div className="graph-chrome-fade-in flex shrink-0 items-center gap-1 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur" data-testid="graph-layer-actions">
+					{layerStatus && <span role="status" className="max-w-56 truncate px-2 text-xs text-muted-foreground">{layerStatus}</span>}
+					{!layerStatus && layerNote && <span role="alert" title={layerNote} className="max-w-56 truncate px-2 text-xs text-destructive">{layerNote}</span>}
+					{!layerStatus && layerActions.map((action) => (
+						<Hint key={`${action.plugin}:${action.operation}`} label={action.hint ?? action.label} side="bottom">
+							<button
+								type="button"
+								onClick={() => onLayerAction?.(action)}
+								className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
+							>
+								<SparklesIcon className="size-3" />
+								{action.label}
+							</button>
+						</Hint>
+					))}
+				</div>
+			)}
+			{(!isEmpty || layersAvailable) && (
 				// Rendering settings — own component; the gear toggles it. The
 				// gear sits at the far right (owner, round 3) so its panel drops
 				// at the very right edge, over less of the graph. The fade wrapper
 				// is a plain shrink-0 flex child — the panel itself positions
 				// within GraphSettingsControl's own relative root, unaffected.
 				<div className="graph-chrome-fade-in shrink-0">
-					<GraphSettingsControl settings={settings} changeSettings={changeSettings} />
+					<GraphSettingsControl settings={settings} changeSettings={changeSettings} layersAvailable={layersAvailable} />
 				</div>
 			)}
 		</>
@@ -994,6 +1059,12 @@ export function GraphView({
 	// constructed once, so they read through this ref, never a closure).
 	const snapshotRef = useRef<GraphSnapshot | null>(null);
 	snapshotRef.current = snapshot;
+	// Learner layers (core/graph-layer.ts): what plugins know about the
+	// learner, overlaid only while a layer switch is on.
+	const [layers, setLayers] = useState<GraphLayer[]>([]);
+	const [layerTick, setLayerTick] = useState(0);
+	const [layerNote, setLayerNote] = useState("");
+	const [layerRunning, setLayerRunning] = useState("");
 
 	// Search panel state: the query text + the settings section toggle.
 	const [query, setQuery] = useState("");
@@ -1089,8 +1160,23 @@ export function GraphView({
 	const filtering = query.trim() !== "" || folderVisibleIds !== null;
 	// The id set that survives the current search AND folder filter —
 	// consumed by the visibility feed and the "no matches" hint.
-	const visibleIds = useMemo(() => snapshot ? graphVisibleIds(snapshot, query, folderVisibleIds) : new Set<string>(),
-		[snapshot, query, folderVisibleIds]);
+	// What is laid out and drawn: the snapshot plus the switched-on layers.
+	// With every switch off this IS the snapshot (same object), so the base
+	// graph is untouched. Stored truth (propositions, chains) is never read
+	// from here.
+	const layerToggles = settings.layers;
+	const overlay = useMemo(() => snapshot ? augmentGraph(snapshot, layers, layerToggles) : null,
+		[snapshot, layers, layerToggles.known, layerToggles.ahead, layerToggles.beyond]); // eslint-disable-line react-hooks/exhaustive-deps
+	const view = overlay?.snapshot ?? null;
+	const overlayRef = useRef(overlay);
+	overlayRef.current = overlay;
+	const visibleIds = useMemo(() => {
+		if (!view) return new Set<string>();
+		const ids = graphVisibleIds(view, query, folderVisibleIds);
+		// Layer dots belong to no source folder: a folder filter alone keeps them.
+		if (folderVisibleIds && overlay && query.trim() === "") for (const id of overlay.dots.keys()) ids.add(id);
+		return ids;
+	}, [view, overlay, query, folderVisibleIds]);
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.
@@ -1122,6 +1208,38 @@ export function GraphView({
 			cancelled = true;
 		};
 	}, [refreshTick]);
+	useEffect(() => {
+		let cancelled = false;
+		fetch("/api/graph/layers")
+			.then((res) => res.json() as Promise<{ layers?: GraphLayer[] }>)
+			.then((data) => { if (!cancelled) setLayers(Array.isArray(data.layers) ? data.layers : []); })
+			.catch((err) => console.error("[graph] layers fetch failed:", err));
+		return () => { cancelled = true; };
+	}, [refreshTick, layerTick]);
+	// While an owner reports work in progress, look again every few seconds.
+	const layerBusy = layers.some((layer) => layer.status);
+	useEffect(() => {
+		if (!layerBusy) return;
+		const timer = setInterval(() => setLayerTick((n) => n + 1), 4000);
+		return () => clearInterval(timer);
+	}, [layerBusy]);
+	const runLayerAction = useCallback(async (action: GraphLayerAction) => {
+		setLayerNote("");
+		// The owner's own progress line replaces this once the layer reports it.
+		setLayerRunning(`${action.label}…`);
+		try {
+			const res = await fetch(`/api/plugins/${encodeURIComponent(action.plugin)}/call`, {
+				method: "POST", headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ operation: action.operation, input: {} }),
+			});
+			const body = await res.json().catch(() => ({})) as { error?: unknown };
+			if (!res.ok) throw new Error(typeof body.error === "string" ? body.error : "That did not work. Try again.");
+		} catch (error) {
+			setLayerNote(error instanceof Error ? error.message : "That did not work. Try again.");
+		}
+		setLayerRunning("");
+		setLayerTick((n) => n + 1);
+	}, []);
 
 	// Notes import (the format-agnostic front door): file picker → POST
 	// /api/graph/import; the runs surface in the status chips below, and the
@@ -1292,14 +1410,15 @@ export function GraphView({
 	// ONLY as a fallback when the ledger is absent (a graph never merged
 	// through the pipeline, e.g. tests or a fresh install).
 	useEffect(() => {
-		if (!snapshot || snapshot.nodes.length === 0) return;
+		if (!view || view.nodes.length === 0) return;
+		const dots = overlayRef.current?.dots ?? new Map();
 		// The ledger path: every positioned node uses its resting position;
 		// nodes the ledger doesn't know yet (raced mid-settle) fall through
 		// to seeded scatter below.
-		const ledger = snapshot.positions;
+		const ledger = view.positions;
 		if (ledger) {
 			const positions = new Map<string, { x: number; y: number }>();
-			for (const node of snapshot.nodes) {
+			for (const node of view.nodes) {
 				const p = ledger[node.id];
 				if (p) positions.set(node.id, { x: p.x, y: p.y });
 			}
@@ -1307,7 +1426,8 @@ export function GraphView({
 				// Hygiene (2026-09-23 fix wave): nodes the ledger doesn't know
 				// yet (raced mid-settle) get seeded ring positions instead of
 				// the old ?? 0 origin dump.
-				posRef.current = seedMissingNodePositions(snapshot.nodes, positions);
+				seedLayerPositions(view, dots, positions);
+				posRef.current = seedMissingNodePositions(view.nodes, positions);
 				return () => {
 					posRef.current = null;
 				};
@@ -1317,16 +1437,22 @@ export function GraphView({
 		// the SAME engine the server settle uses (d3-force via
 		// incrementalLayout, seeded deterministic) and freeze the result.
 		// Deterministic for a given node set across remounts.
-		posRef.current = incrementalLayout(snapshot.nodes, snapshot.edges, new Map());
+		// Layer dots are placed around the result, never fed to the engine.
+		const taught = view.nodes.filter((n) => !dots.has(n.id));
+		const fresh = taught.length > 0
+			? incrementalLayout(taught, view.edges.filter((e) => !dots.has(e.from) && !dots.has(e.to)), new Map())
+			: new Map<string, { x: number; y: number }>();
+		seedLayerPositions(view, dots, fresh);
+		posRef.current = fresh;
 		return () => {
 			posRef.current = null;
 		};
-	}, [snapshot]);
+	}, [view]);
 
 	// Construct the renderer once the canvas exists; destroy when it goes
 	// away (the empty-graph placeholder replaces it). The callbacks are
 	// created once and read through refs, so they never go stale.
-	const isEmpty = snapshot === null || snapshot.nodes.length === 0;
+	const isEmpty = view === null || view.nodes.length === 0;
 	useEffect(() => {
 		if (isEmpty) return;
 		const canvas = canvasRef.current;
@@ -1370,7 +1496,7 @@ export function GraphView({
 			canvas,
 			{
 				onSelect: (nodeId, pos) => {
-					const snap = snapshotRef.current;
+					const snap = overlayRef.current?.snapshot ?? null;
 					const node = snap?.nodes.find((n) => n.id === nodeId);
 					if (!snap || !node) return;
 					setSelected({
@@ -1389,6 +1515,8 @@ export function GraphView({
 						setCtxNode(null);
 						return;
 					}
+					// Layer dots are not graph records: nothing to delete or edit.
+					if (isLayerNodeId(nodeId)) { setCtxNode(null); return; }
 					const node = snapshotRef.current?.nodes.find((n) => n.id === nodeId);
 					if (!node) return;
 					setCtxNode({ id: node.id, name: node.name, x: pos.x, y: pos.y });
@@ -1441,29 +1569,35 @@ export function GraphView({
 	useEffect(() => {
 		const renderer = rendererRef.current;
 		const positions = posRef.current;
-		if (!renderer || !snapshot || snapshot.nodes.length === 0 || !positions) return;
+		if (!renderer || !view || view.nodes.length === 0 || !positions) return;
+		const states = overlayRef.current?.states ?? new Map<string, LayerState>();
 		renderer.setData({
-			nodes: snapshot.nodes.map((n) => ({
+			nodes: view.nodes.map((n) => ({
 				id: n.id,
 				x: positions.get(n.id)?.x ?? 0,
 				y: positions.get(n.id)?.y ?? 0,
 				label: n.name,
+				...(states.has(n.id) ? { state: states.get(n.id) } : {}),
 			})),
-			edges: snapshot.edges.map((e) => ({ from: e.from, to: e.to })),
-			logicalEdges: snapshot.logicalEdges.map((e) => ({ from: e.from, to: e.to })),
-			impLinks: snapshot.impLinks,
-			clusters: snapshot.clusters.map((c) => ({ id: c.id, label: c.label, members: c.members })),
+			edges: view.edges.map((e) => ({ from: e.from, to: e.to })),
+			logicalEdges: view.logicalEdges.map((e) => ({ from: e.from, to: e.to })),
+			impLinks: view.impLinks,
+			clusters: view.clusters.map((c) => ({ id: c.id, label: c.label, members: c.members })),
 			colors: {
 				node: tokenHex(NODE_COLOR_TOKEN),
 				edge: tokenHex("--muted-foreground"),
 				label: tokenHex("--muted-foreground"),
 				hoverText: tokenHex("--foreground"),
 				clusterLightness: CLUSTER_LIGHTNESS[resolvedMode],
+				...(states.size > 0 ? { states: {
+					known: tokenHex("--success"), shaky: tokenHex("--warning"),
+					next: tokenHex("--primary"), ahead: tokenHex("--muted-foreground"),
+				} } : {}),
 			},
 			// Match the app typography (Geist via the body's stack).
 			fontFamily: getComputedStyle(document.body).fontFamily,
 		});
-	}, [snapshot, isEmpty, resolvedMode, colors]);
+	}, [view, isEmpty, resolvedMode, colors]);
 
 	// Feed #2 — settings: just marks the frame dirty. No rebuild, no
 	// re-layout, no camera touch (the whole point of the new renderer).
@@ -1635,6 +1769,11 @@ export function GraphView({
 					settings={settings}
 					changeSettings={changeSettings}
 					onOpenChains={() => setChainsOpen(true)}
+					layersAvailable={layers.length > 0}
+					layerActions={layerToggles.beyond ? layers.flatMap((layer) => layer.actions) : []}
+					layerStatus={(layerToggles.beyond ? layers.find((layer) => layer.status)?.status : undefined) || layerRunning}
+					layerNote={layerNote}
+					onLayerAction={(action) => { void runLayerAction(action); }}
 				/>
 			</div>
 
@@ -1672,7 +1811,21 @@ export function GraphView({
 					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
 				>
 					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
-					{selected.sourceIds.length > 0 ? (
+					{overlay?.states.has(selected.node.id) && (
+						<div className="mt-2 text-xs text-muted-foreground" data-testid="node-layer-state">
+							{LAYER_STATE_TEXT[overlay.states.get(selected.node.id)!]}
+						</div>
+					)}
+					{overlay?.dots.has(selected.node.id) ? (
+						overlay.dots.get(selected.node.id)!.href ? (
+							<Link
+								href={overlay.dots.get(selected.node.id)!.href!}
+								className="mt-3 block rounded-md px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-accent"
+							>
+								{overlay.dots.get(selected.node.id)!.hrefLabel ?? "Open"}
+							</Link>
+						) : null
+					) : selected.sourceIds.length > 0 ? (
 						<div className="mt-3 flex flex-col gap-1">
 							<div className="text-xs text-muted-foreground">Sessions</div>
 							{selected.sourceIds.map((sourceId) => {

@@ -229,6 +229,22 @@ Lesson planning and quiz writing are `ctx.workers` tasks on the strong slot by d
 - Imported vocabulary needs a term and a meaning per entry.
 - Paged lessons (Settings → Appearance) are a separate host change; see [architecture](architecture.md).
 
+## What I know, on the knowledge graph
+
+The graph records what lessons explained, not what you know. Courses adds a **learner layer** over it that you switch on in the graph's settings (the gear, **Learner layers**). All three switches are off by default, and with all off the graph is the base app's.
+
+| Switch | Shows |
+|---|---|
+| What I know | Lit dots: lessons that ended with every target secure, and what they taught. Dimmer ringed dots: units marked as known at course setup. |
+| What I don't know yet | Hollow dots: every unit and planned lesson not yet done; the bright ring is the next one. Amber: taught, but a target was not secure. |
+| What I don't know I don't know | Faint dashed dots: topics outside every course. A **Look beyond my courses** button appears; it asks your planning model once for 4–6 adjoining topics per course. |
+
+- Every course with an outline appears, including ones with no lessons done. A course's dots share its region.
+- A dot's card says where you stand and links to Courses. Propositions the graph already holds are tinted by the lesson that taught them: per lesson, not per statement.
+- Arrows between outline dots are course order (unit to next unit, unit to its lessons), not reasoning chains. They are not in the chain table.
+- Outline dots are placed on a winding around the taught part of their course. You can drag them; a later graph settle may put them back.
+- Host: `ctx.learning.setGraphLayer(id, layer)`, `GET /api/graph/layers`, `src/core/graph-layer.ts`. The layer is stored beside the render settings, never in the graph ledgers.
+
 ## One knowledge-graph region per course
 
 The knowledge graph draws a region per session that produced propositions, labelled with the session title. A course is many sessions (the one it grew from, its setup, every lesson, examiner sessions), so each lesson showed up as its own overlapping region titled "1.2.1 …".

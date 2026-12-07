@@ -1589,12 +1589,13 @@ export interface PluginLearningData {
         id: string;
         label: string;
     } | null): void;
+    setGraphLayer(id: string, layer: Omit<GraphLayer, "id"> | null): void;
     graph(): GraphSnapshot;
     readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData[K];
 }
 ```
 
-**Related types:** [ChatListItem](contracts-chat.md#chatlistitem), [ChatRecord](contracts-chat.md#chatrecord), [GraphSnapshot](contracts-graph.md#graphsnapshot), [PluginGraphFileData](plugins.md#plugingraphfiledata).
+**Related types:** [ChatListItem](contracts-chat.md#chatlistitem), [ChatRecord](contracts-chat.md#chatrecord), [GraphLayer](graph-layer.md#graphlayer), [GraphSnapshot](contracts-graph.md#graphsnapshot), [PluginGraphFileData](plugins.md#plugingraphfiledata).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -1602,6 +1603,7 @@ export interface PluginLearningData {
 - [listSessions](#pluginlearningdata-listsessions)
 - [getSession](#pluginlearningdata-getsession)
 - [setSessionRegion](#pluginlearningdata-setsessionregion)
+- [setGraphLayer](#pluginlearningdata-setgraphlayer)
 - [graph](#pluginlearningdata-graph)
 - [readGraphFile](#pluginlearningdata-readgraphfile)
 
@@ -1655,6 +1657,25 @@ setSessionRegion(id: string, region: {
 | --- | --- |
 | `id` | `string` |
 | `region` | `{         id: string;         label: string;     } \| null` |
+
+**Returns:** `void`.
+
+### PluginLearningData setGraphLayer
+
+Set (or with null, remove) this owner's learner layer: which sessions the
+learner holds, and outline dots for what they knew beforehand, have yet to
+learn, or have not planned. The graph view overlays it only when the viewer
+switches a layer on; the graph ledgers are never changed. `id` is the
+owner's key (use the plugin id). Invalid layers throw.
+
+```ts
+setGraphLayer(id: string, layer: Omit<GraphLayer, "id"> | null): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `id` | `string` |
+| `layer` | `Omit<GraphLayer, "id"> \| null` |
 
 **Returns:** `void`.
 

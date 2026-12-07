@@ -150,6 +150,10 @@ Source identity hashes the original path/name; safe folder-relative paths can be
 
 Deleting sources removes their graph contributions while preserving knowledge supported elsewhere. Deleting conversations too is an explicit, unchecked-by-default option. Extraction/live-work preflights prevent conflicting deletion; filesystem failures can leave reported partial progress. Source organization uses validated operation-based updates. These guarantees are not a transaction across all graph/session files.
 
+### Learner layers
+
+The ledgers stay objective. A plugin may set a learner layer (`setGraphLayer`, [`graph-layer.ts`](../src/core/graph-layer.ts)): session states and outline dots stored in `graph/layers/<id>.json`. The view overlays a layer only while one of the three `layers` render-setting switches is on; with all off, `augmentGraph` returns the snapshot unchanged.
+
 ### Read model and other writers
 
 [`graphSnapshot`](../src/core/graph.ts) derives the presentation without starting extraction. Single-premise arguments draw direct arrows; joint premises produce geometry junctions, not extra stored propositions. Clusters derive from birth-source provenance, not embeddings, Louvain, or LLM naming. Layout/render settings are server-persisted; camera state is device-local.
