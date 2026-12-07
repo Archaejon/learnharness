@@ -6,6 +6,7 @@ import { calculate, check, type CheckResult, type Operation } from "./engine.ts"
 export function problemsWith(payload: unknown): string[] | undefined {
   try {
     const p = readPayload(payload);
+    if (p.anyConstant && /(^|[^A-Za-z_\d])[Cc]([^A-Za-z_\d(]|$)/.test(p.answer)) return [`With anyConstant, write the expected answer without its constant of integration ("${p.answer}" contains C).`];
     const r = check(specOf(p), p.answer);
     return r.status === "correct" ? undefined : [`The expected answer "${p.answer}" does not work as a ${p.kind} answer${r.note ? `: ${r.note}` : ""}. Rewrite it in plain-text maths.`];
   } catch (error) { return [`The expected answer cannot be read: ${error instanceof Error ? error.message : String(error)}`]; }

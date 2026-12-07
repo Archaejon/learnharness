@@ -22,9 +22,9 @@ const kinds = "kind says how the learner's typed answer is compared with answer:
 const properties = {
   kind: { type: "string", enum: ["number", "expression", "equation", "list"], description: kinds },
   answer: { type: "string", pattern: "\\S", description: `The correct answer. ${syntax}` },
-  tolerance: { type: "number", exclusiveMinimum: 0, maximum: 0.5, description: "Relative tolerance for number and list answers. Default 0.001 (0.1%). Use about 0.005 when you ask for 3 significant figures." },
-  absoluteTolerance: { type: "number", exclusiveMinimum: 0, description: "Absolute tolerance, for answers at or near zero." },
-  anyConstant: { type: "boolean", description: "expression only: accept answers that differ from answer by a constant." },
+  tolerance: { type: "number", exclusiveMinimum: 0, maximum: 0.5, description: "Relative tolerance for number and list answers. Default 0.001 (0.1%), except that a whole-number answer (12, 1000 N) is matched exactly. Set about 0.005 when you ask for 3 significant figures, and always set one when a whole-number answer is a rounded value." },
+  absoluteTolerance: { type: "number", exclusiveMinimum: 0, description: "Absolute tolerance, for answers at or near zero. Without it very small values (1.6e-19) are compared by relative tolerance only." },
+  anyConstant: { type: "boolean", description: "expression only: accept answers that differ from answer by a constant. Write answer without the + C." },
   ordered: { type: "boolean", description: "list only: the order matters, as for coordinates." },
   hint: { type: "string", description: "Optional short line shown under the answer box about the form wanted, such as \"in kN, to 3 significant figures\". Must not give the answer away." },
 } as const;

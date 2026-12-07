@@ -26,6 +26,7 @@ export const TAB_NAMES = Object.keys(TUNINGS);
 export function parseMusicOptions(meta: string): MusicOptions {
   const options: MusicOptions = { sound: "guitar" };
   let soundGiven = false;
+  let capo: number | undefined;
   for (const part of meta.trim().split(/\s+/).filter(Boolean)) {
     const [key, value = ""] = part.split("=", 2) as [string, string?];
     if (key === "hidden" && !value) { options.hidden = true; continue; }
@@ -33,12 +34,13 @@ export function parseMusicOptions(meta: string): MusicOptions {
       if (value === "none" || value === "off") continue;
       const tuning = TUNINGS[value];
       if (!tuning) throw new Error(`Unknown tab "${value}". Use one of: ${TAB_NAMES.join(", ")}.`);
-      options.tab = { ...tuning, capo: options.tab?.capo ?? 0 };
+      options.tab = { ...tuning, capo: capo ?? 0 };
       if (!soundGiven && value === "oud") options.sound = "oud";
     } else if (key === "capo") {
-      const capo = Number(value);
-      if (!Number.isInteger(capo) || capo < 0 || capo > 12) throw new Error("capo must be a whole number from 0 to 12.");
-      if (options.tab) options.tab.capo = capo;
+      const n = Number(value);
+      if (!Number.isInteger(n) || n < 0 || n > 12) throw new Error("capo must be a whole number from 0 to 12.");
+      capo = n; // applies to the tab staff whichever comes first on the line
+      if (options.tab) options.tab.capo = n;
     } else if (key === "sound") {
       if (value !== "guitar" && value !== "oud") throw new Error('sound must be "guitar" or "oud".');
       options.sound = value; soundGiven = true;
@@ -91,20 +93,28 @@ export class Player {
   private sources: AudioBufferSourceNode[] = [];
   private timer?: ReturnType<typeof setTimeout>;
   private readonly buffers = new Map<string, AudioBuffer>();
+  private turn = 0;
+  private rate = 1;
   playing = false;
   constructor(private readonly score: Score, private readonly sound: Sound, private readonly onState: () => void) {}
 
   /** `rate` is the speed relative to the written tempo; `loop` starts again at the end. */
-  async play(rate: number, loop: () => boolean): Promise<void> {
-    this.stop();
+  async play(rate: number, loop: () => boolean, start?: number, carry = false): Promise<void> {
+    if (!carry) this.stop(); else if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined; }
+    const turn = ++this.turn;
     const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Context) throw new Error("This browser cannot play audio.");
     this.context ??= new Context();
     if (this.context.state === "suspended") await this.context.resume();
-    const context = this.context, gain = context.createGain();
-    gain.gain.value = 0.6; gain.connect(context.destination); this.gain = gain;
+    if (turn !== this.turn) return; // stopped, or started again, while the audio was waking up
+    if (rate !== this.rate) { this.buffers.clear(); this.rate = rate; } // note lengths, and so the buffers, depend on the speed
+    const context = this.context;
+    // A repeat plays through the same output as the pass before it, so Stop silences both.
+    let gain = carry ? this.gain : undefined;
+    if (!gain) { gain = context.createGain(); gain.gain.value = 0.6; gain.connect(context.destination); this.gain = gain; }
     this.playing = true; this.onState();
-    const begin = context.currentTime + 0.08;
+    // Make every sound first: synthesis takes real time, and notes scheduled before it is done would start late and bunch.
+    const ready: [typeof this.score.notes[number], AudioBuffer][] = [];
     for (const note of this.score.notes) {
       // A plucked string rings on past its written length, as on the instrument.
       const seconds = Math.min(4, note.duration / rate + 0.35);
@@ -115,17 +125,29 @@ export class Player {
         buffer = context.createBuffer(1, data.length, context.sampleRate); buffer.getChannelData(0).set(data);
         if (this.buffers.size < 400) this.buffers.set(key, buffer);
       }
+      ready.push([note, buffer]);
+    }
+    // A repeat follows on the audio clock, exactly one tune length after the pass before it.
+    const length = this.score.seconds / rate;
+    const begin = Math.max(context.currentTime + 0.08, start ?? 0);
+    for (const [note, buffer] of ready) {
       const source = context.createBufferSource(), level = context.createGain();
       level.gain.value = Math.min(1, Math.max(0.15, note.volume / 127));
       source.buffer = buffer; source.connect(level); level.connect(gain); source.start(begin + note.start / rate);
+      source.onended = () => { const at = this.sources.indexOf(source); if (at >= 0) this.sources.splice(at, 1); source.disconnect(); };
       this.sources.push(source);
     }
-    this.timer = setTimeout(() => {
-      if (loop() && this.playing) void this.play(rate, loop).catch(() => this.stop());
-      else this.stop();
-    }, (this.score.seconds / rate + (loop() ? 0.1 : 0.6)) * 1000);
+    const wait = () => {
+      const left = begin + length - context.currentTime;
+      // Looping: schedule the next pass a little before this one ends. Not looping: let the last note ring out.
+      if (loop() && this.playing) { if (left <= 0.25) { void this.play(rate, loop, begin + length, true).catch(() => this.stop()); return; } }
+      else if (left <= -0.6) { this.stop(); return; }
+      this.timer = setTimeout(wait, Math.max(20, Math.min(200, (left - 0.2) * 1000)));
+    };
+    this.timer = setTimeout(wait, Math.max(20, (length - 0.25) * 1000));
   }
   stop(): void {
+    this.turn++;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
     for (const source of this.sources.splice(0)) { try { source.stop(); } catch { /* not started yet */ } source.disconnect(); }

@@ -86,3 +86,10 @@ test("fretboard: the oud is fretless and can hold a quarter tone", () => {
   assert.match(drawFretboard(rast), /stroke-dasharray/);
   assert.equal(noteName(58.5), "B½♭"); assert.equal(noteName(65.5), "F½♯"); assert.equal(noteName(64), "E");
 });
+
+test("review: capo applies whichever side of tab= it is written on, and a quarter-tone first fret keeps the nut", async () => {
+  assert.equal(parseMusicOptions("capo=2 tab=guitar").tab?.capo, 2);
+  assert.equal(parseMusicOptions("tab=guitar capo=3").tab?.capo, 3);
+  const { parseFretboard } = await import("../src/fretboard.ts");
+  assert.equal(parseFretboard("instrument: oud\nnotes: 1:0.5 1:7").from, 1);
+});

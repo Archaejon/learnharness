@@ -88,14 +88,18 @@ function scoreOf(tune: AudibleTune, options: MusicOptions, written: boolean): Sc
     const audio = tune.setUpAudio({ chordsOff: true, ...(qpm ? { qpm } : {}) });
     const bpm = qpm ?? audio.tempo ?? 90, meter = tune.getMeterFraction();
     // Event times are in whole notes; one measure is num/den of a whole note.
-    const perWhole = tune.millisecondsPerMeasure(bpm) / 1000 / (meter.num / meter.den);
+    // A tempo from the fence line (or the default) counts quarter notes in every metre, as documented;
+    // a Q: written in the tune keeps its own beat unit.
+    const perWhole = qpm ? 240 / qpm : tune.millisecondsPerMeasure(bpm) / 1000 / (meter.num / meter.den);
     const notes: Note[] = [];
     for (const track of audio.tracks) for (const event of track) {
       if (event.cmd !== "note" || typeof event.pitch !== "number" || typeof event.start !== "number" || !(event.duration! > 0)) continue;
       notes.push({ start: event.start * perWhole, duration: Math.max(0.05, (event.duration! - (event.gap ?? 0)) * perWhole), pitch: event.pitch + (event.cents ?? 0) / 100, volume: event.volume ?? 85 });
     }
     notes.sort((a, b) => a.start - b.start);
-    const seconds = notes.reduce((end, note) => Math.max(end, note.start + note.duration), 0);
+    // The tune's full length, so a closing rest is kept when it loops.
+    const whole = Number((audio as { totalDuration?: number }).totalDuration);
+    const seconds = Math.max(notes.reduce((end, note) => Math.max(end, note.start + note.duration), 0), Number.isFinite(whole) ? whole * perWhole : 0);
     return { notes: notes.slice(0, 4000), seconds, bpm };
   } catch { return { notes: [], seconds: 0, bpm: options.tempo ?? 120 }; }
 }

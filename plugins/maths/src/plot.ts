@@ -37,7 +37,10 @@ function ticks(lo: number, hi: number, target: number): number[] {
   const raw = (hi - lo) / target, pow = 10 ** Math.floor(Math.log10(raw)), f = raw / pow;
   const step = (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * pow;
   const out: number[] = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : v);
+  // Counted, not accumulated: past 1e16 adding the step no longer moves the value.
+  const start = Math.ceil(lo / step) * step;
+  if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(start)) return out;
+  for (let k = 0; k < 40; k++) { const v = start + k * step; if (v > hi + step * 1e-9) break; out.push(Math.abs(v) < step * 1e-9 ? 0 : v); }
   return out;
 }
 const fmt = (v: number) => { const a = Math.abs(v); return a !== 0 && (a >= 1e5 || a < 1e-3) ? v.toExponential(1).replace("e+", "e") : String(Number(v.toPrecision(4))); };

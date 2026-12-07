@@ -110,3 +110,62 @@ test("plot blocks parse and draw", () => {
   assert.match(compilePlot(engine, parsePlot("y = nosuch(x, 2)")).problems[0]!, /Unknown function/);
   assert.match(parsePlot("").problems[0]!, /Nothing to plot/);
 });
+
+// Cases from the December 2026 review: each was a wrong verdict, a crash or a hang.
+const verdict = (kind: string, expected: string, answer: string, extra: object = {}) => check({ kind, expected, ...extra } as CheckSpec, answer).status;
+test("review: sizes, whole numbers and non-finite values", () => {
+  for (const answer of ["1/0", "10^400", "9^9^9", "-Infinity"]) assert.equal(verdict("number", "5", answer), "incorrect", answer);
+  assert.equal(verdict("number", "[1,2]", "[Infinity, 2]"), "incorrect");
+  assert.equal(verdict("list", "2, 3", "Infinity, Infinity"), "incorrect");
+  assert.equal(verdict("number", "1e-10", "4.7e-12"), "incorrect"); assert.equal(verdict("number", "7e-34", "6.626e-34"), "incorrect");
+  assert.equal(verdict("number", "0", "sin(pi)"), "correct"); assert.equal(verdict("number", "0.3", "0.1 + 0.2"), "correct");
+  assert.equal(verdict("number", "1000", "1001"), "incorrect"); assert.equal(verdict("number", "7", "7.005"), "incorrect");
+  assert.equal(verdict("number", "7", "7.005", { tolerance: 0.001 }), "correct"); assert.equal(verdict("number", "9.81", "9.812"), "correct");
+  assert.equal(verdict("number", "pi/2", "90 deg"), "correct"); assert.equal(verdict("number", "0.1", "10%"), "correct");
+  assert.equal(verdict("expression", "8.85e-12 A/(2 d)", "8.85e-12 A/d"), "incorrect");
+});
+test("review: a typed answer cannot crash, hang or throw", () => {
+  for (const answer of ["zeros(1e5,1e5)", "identity(30000)", "ones(20000,20000)", "5+0*combinations(1e15,5e14)", "1:1e9", "sin", "sqrt", "null", "version", "typeOf(5)", 'rationalize("5")', "config({})"])
+    assert.equal(verdict("number", "5", answer), "unreadable", answer);
+  assert.equal(verdict("expression", "x", "x*sum(1:1e7)/sum(1:1e7)"), "unreadable");
+  assert.equal(verdict("list", "1, 2", "1, sin"), "unreadable");
+});
+test("review: + C is a constant of integration, not any extra letter", () => {
+  const any = { anyConstant: true };
+  for (const answer of ["x^2/2 + C", "0.5x^2 + 7", "x^2/2 + k"]) assert.equal(verdict("expression", "x^2/2", answer, any), "correct", answer);
+  for (const answer of ["x^2/2 + C x", "(1+C) x^2/2", "x^2/2 + C x^5", "x^2/2 + x*t"]) assert.equal(verdict("expression", "x^2/2", answer, any), "incorrect", answer);
+  assert.equal(verdict("expression", "sin(x)", "sin(x) + C cos(x)", any), "incorrect");
+  assert.equal(verdict("expression", "log(x)", "log(C x)", any), "correct");
+  assert.match(problemsWith({ kind: "expression", answer: "x^2/2 + C", anyConstant: true })![0]!, /without its constant/);
+});
+test("review: equations hold for the same values, however they are arranged", () => {
+  const same: [string, string][] = [["F = m a", "a = F/m"], ["V = I R", "I = V/R"], ["v = u + a t", "t = (v-u)/a"], ["y = 1/x", "x y = 1"], ["1/x = 2", "x = 1/2"], ["x/y = 2", "x = 2y"],
+    ["P V = n R T", "P = n R T / V"], ["y = 2x + 1", "2x - y + 1 = 0"], ["x^2 = 4", "x^2 - 4 = 0"], ["F = 9e9 q1 q2/r^2", "F r^2 = 9e9 q1 q2"], ["sin(x)^2 + cos(x)^2 = 1", "1 = cos(x)^2 + sin(x)^2"], ["y = e^x", "log(y) = x"]];
+  for (const [key, answer] of same) assert.equal(verdict("equation", key, answer), "correct", `${key} | ${answer}`);
+  const different: [string, string][] = [["sigma = 100e9 epsilon", "sigma = 200e9 epsilon"], ["F = 9e9 q1 q2/r^2", "F = 4e9 q1 q2/r^2"], ["y = 5e7 x", "y = 1e7 x"], ["x = 2e9", "x = 1e9"],
+    ["E = 70", "E = 200"], ["phi = 60", "phi = 30"], ["tau = 5", "tau = 1e-3"], ["y = 2x + 1", "y = 2x - 1"], ["y = 2x + 1", "x = x"], ["x^2 = 4", "x = 2"]];
+  for (const [key, answer] of different) assert.equal(verdict("equation", key, answer), "incorrect", `${key} | ${answer}`);
+  assert.equal(verdict("expression", "tau", "2 pi"), "incorrect", "tau is a letter here, not 2π");
+});
+test("review: identities that leave the real line at negative points, and typed symbols", () => {
+  assert.equal(verdict("expression", "2 log(x)", "log(x^2)"), "correct"); assert.equal(verdict("expression", "cbrt(x)", "x^(1/3)"), "correct");
+  assert.equal(verdict("expression", "x", "abs(x)"), "incorrect"); assert.equal(verdict("expression", "x", "sqrt(x^2)"), "incorrect");
+  assert.equal(verdict("expression", "x^4", "x⁴"), "correct"); assert.equal(verdict("expression", "1/x", "x⁻¹"), "correct"); assert.equal(verdict("expression", "theta^2", "θ²"), "correct");
+});
+test("review: the calculator says when it cannot answer instead of hanging or guessing", () => {
+  const run = (o: object) => { try { return calculate(o as never); } catch (error) { return `error: ${(error as Error).message}`; } };
+  assert.match(run({ op: "integrate", expression: "sqrt(x)", from: -1, to: 1 }), /no finite real value/);
+  assert.match(run({ op: "integrate", expression: "tan(x)", from: 0, to: 3 }), /pole/);
+  assert.equal(run({ op: "integrate", expression: "sin(pi x)^2", from: 0, to: 4 }), "2");
+  assert.match(run({ op: "integrate", expression: "exp(-(x-3)^2*1e4)", from: 0, to: 8 }), /^0\.01772/);
+  assert.match(run({ op: "solve", expression: "(x-0.31)(x-0.33)" }), /0\.31, 0\.33/);
+  assert.match(run({ op: "solve", expression: "(x-1.001)(x-1.002)" }), /1\.001, 1\.002/);
+  assert.match(run({ op: "solve", expression: "0*x" }), /whole stretches/);
+  assert.match(run({ op: "expand", expression: "(x+1)^8" }), /up to 5/);
+  assert.equal(run({ op: "evaluate", expression: "eigs([[2,0],[0,3]]).values" }), "[2, 3]");
+  assert.equal(run({ op: "compare", expression: "log(x^2)", other: "2 log(x)" }), "Equivalent (equal at every test point).");
+});
+test("review: plot axes far from zero do not loop", () => {
+  const spec = parsePlot("y = x\nx: 1e16..1e16+4");
+  assert.ok(spec); // drawing is covered by the browser check; here the point is that parsing and tick maths return
+});

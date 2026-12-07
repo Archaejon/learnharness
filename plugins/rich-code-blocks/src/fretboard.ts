@@ -80,7 +80,7 @@ export function parseFretboard(source: string): Fretboard {
   if (!["names", "degrees", "fingers", "none"].includes(labels)) throw new Error("labels must be names, degrees, fingers or none.");
   if (labels === "degrees" && !dots.some(d => d.root)) throw new Error('labels: degrees needs "roots:" to count from.');
   const fretted = dots.map(d => d.fret).filter(f => f > 0);
-  let from = fretted.length ? Math.floor(Math.min(...fretted)) : 1, to = fretted.length ? Math.ceil(Math.max(...fretted)) : 3;
+  let from = fretted.length ? Math.max(1, Math.floor(Math.min(...fretted))) : 1, to = fretted.length ? Math.ceil(Math.max(...fretted)) : 3;
   if (fields.has("frets")) {
     const range = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(fields.get("frets")!);
     if (!range || Number(range[1]) < 1 || Number(range[2]) > 24 || Number(range[2]) < Number(range[1])) throw new Error("frets: write a range such as 1-5.");
