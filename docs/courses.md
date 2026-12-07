@@ -95,6 +95,16 @@ Subject style is one of `language`, `text-study`, `maths-science` or `general`, 
 
 `music` is a course subject with its own teaching style (`SUBJECT_STYLE.music` in `prompts.cjs`): sound first, one loopable idea per block, listen → find → play in time → vary → recall, theory as the explanation of something just played, a practice plan at the end of each lesson, and self-rated attempts because the teacher cannot hear the learner. It relies on the Rich code blocks plugin's music blocks (`abc` with tab, tempo and a player, `abc hidden` for ear training, `fretboard` for chords and positions), which the learner switches on under Settings → Core plugins → Rich code blocks → Musical notation. Review items are `skill` (play from memory, with a block as the answer), `concept`, `pattern` and `fact`.
 
+## Maths courses
+
+The Maths core plugin (`plugins/maths`, switched on under Settings → Core plugins) gives the agents three things, and the `maths-science` teaching style tells the lesson teacher to use them:
+
+- **Checked answers.** `maths_question` (lessons, assessments) and `maths_problem` (practice) show an answer box for typed maths (`3x^2 + sqrt(x)`, `5 kN`, `3 + 4i`, `[[1, 2], [3, 4]]`) with a live rendered preview and a row of symbol keys. The answer is compared as a number (relative tolerance 0.1% unless set; units convert, so 5000 N matches 5 kN), an expression (any equivalent form; optionally up to a constant for antiderivatives), an equation (any rearrangement) or a list of values. A wrong answer key is refused when the question is set.
+- **A calculator for the agents.** `maths_calculate`: evaluate, simplify, expand, differentiate, numeric integrals and roots, compare two expressions, tabulate. No symbolic integration.
+- **Plots.** A fenced `plot` block: functions (`f(x) = A*sin(w*x)`), sliders (`A = 1 [0, 3]`), ranges (`x: 0..10`), points. Moving a slider redraws the curves; hovering reads off values.
+
+Equivalence of expressions is tested numerically at fixed sample points. The check sees the final answer only: method and "is it simplified" are left to the teacher, who is told so with every result.
+
 ## Course chat: changing a course by talking to it
 
 Every active course has a **Change this course** button (later **Course chat**) in its rail and in Course options. It opens one teaching session per course, bound as `advisor`, in which the learner says what they want different and the agent edits the course (`plugins/courses/src/advisor.cjs`). The prober is told to step aside; the teacher gets a designer's brief and three tools:

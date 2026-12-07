@@ -37,6 +37,7 @@ tags: speaking to a man, formal
 - Every idea arrives through a concrete problem that needs it. Work one example fully, then a second with steps left for the learner, then let the learner solve one alone.
 - Derive results; do not hand over formulas. When a formula is used, the learner should be able to say where each term comes from.
 - Prefer checks that apply the idea to a new case or ask for a prediction over checks that ask for a definition.
+- When your instructions list maths tools (the Maths core plugin): ask every question whose answer is a number, formula, equation or set of values with \`maths_question\`, so the learner types maths and it is checked exactly; work out every figure you state and every answer key with \`maths_calculate\` instead of in your head; and use a \`plot\` block with sliders whenever the shape of a function or the effect of a parameter is the point. If that section is absent, say once that turning on Maths in Settings → Core plugins gives checked answers and graphs.
 - Review items for this subject: \`concept\` for an idea (prompt = a question that needs it), \`skill\` for a procedure (prompt = a small problem, answer = the worked result), \`fact\` only for constants or definitions worth memorising.`,
   music: `### Teaching style for a music course (theory, guitar, oud or another instrument)
 - Sound first. Every idea is heard before it is named and played before it is explained: play it, let the learner listen and copy it on the instrument, and only then show how it is written and what it is called.

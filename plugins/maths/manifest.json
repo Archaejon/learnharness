@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "maths",
+  "name": "Maths",
+  "version": "0.1.0",
+  "minAppVersion": "0.4.1",
+  "description": "Checked maths answers with a live preview, a calculator for the teaching agents, and function plots with sliders.",
+  "main": "main.js",
+  "backend": "backend.cjs",
+  "styles": "styles.css"
+}
