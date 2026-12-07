@@ -7,7 +7,7 @@ const { shared } = require('./batch.cjs');
 const cloze = require('./cloze.cjs');
 
 const LEARN_AHEAD = 20 * 60000; // show a pending learning step up to 20 minutes early when nothing else is left
-const MODES = ['recall', 'recognition', 'production', 'listening', 'cloze'];
+const MODES = ['recall', 'recognition', 'production', 'listening', 'cloze', 'apply'];
 const fail = (message) => { throw new Error(message); };
 const trainerSettings = (s) => ({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart });
 
@@ -37,8 +37,7 @@ function voiceFor(tts, language) {
 function modesFor(item, tts) {
   const f = item.fields;
   if (item.kind === 'vocab' && f?.term && (f.meaning || item.prompt)) {
-    // A whole sentence is also practised with one word missing.
-    return ['recognition', 'production', ...(canSpeak(tts, f.language) ? ['listening'] : []), ...(item.sentence && cloze.clozeable(item) ? ['cloze'] : [])];
+    return ['recognition', 'production', ...(canSpeak(tts, f.language) ? ['listening'] : [])];
   }
   return ['recall'];
 }
@@ -95,17 +94,48 @@ function intervalText(schedule, now) {
   const days = Math.round(ms / 86400000);
   return days < 31 ? `${days}d` : days < 365 ? `${(days / 30).toFixed(1).replace(/\.0$/, '')}mo` : `${(days / 365).toFixed(1).replace(/\.0$/, '')}y`;
 }
-/** `options.cloze` makes every card a cloze card (the cloze sitting); otherwise sentences get one now and then. */
-function buildCard(state, item, now, random, options = {}) {
+/** The three sittings ask different things of different cards:
+ *   words      single words, meaning ↔ word or by ear, rated by the learner;
+ *   sentences  a sentence with one word missing, marked by the app, on a schedule of its own;
+ *   concepts   a question that applies the idea, marked by the app (a plain card until its questions are written). */
+const sentenceCard = (item) => item.kind === 'vocab' && !!item.sentence && cloze.clozeable(item);
+/** A word's example sentence is practised on a second schedule, so knowing the word alone does not retire it. */
+const inContext = (item, scope) => !!scope?.cloze && !item.sentence;
+const scheduleOf = (item, scope) => (inContext(item, scope) ? item.context ?? scheduler.createSchedule(item.createdAt) : item.schedule);
+/** One of the item's application questions, not the one asked last time. */
+function chooseVariant(item, random = Math.random) {
+  const list = Array.isArray(item.variants) ? item.variants : [];
+  if (!list.length) return null;
+  const others = list.filter(v => v.id !== item.variant?.last);
+  const from = others.length ? others : list;
+  return from[Math.floor(random() * from.length)] ?? from[0];
+}
+function shuffled(list, random) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+}
+/** `options.cloze` makes it a sentence card: one word missing. */
+function buildCard(state, item, now, random = Math.random, options = {}) {
   const tts = state.settings.tts, f = item.fields ?? {};
-  const mode = options.cloze && cloze.clozeable(item) ? 'cloze' : chooseMode(item, modesFor(item, tts), random);
+  const variant = item.kind !== 'vocab' ? chooseVariant(item, random) : null;
+  const mode = options.cloze && cloze.clozeable(item) ? 'cloze' : variant ? 'apply' : chooseMode(item, modesFor(item, tts), random);
   const audio = f.term && canSpeak(tts, f.language) ? { text: f.term, language: f.language } : null;
   const exampleAudio = f.example && canSpeak(tts, f.language) ? { text: f.example, language: f.language } : null;
-  const preview = scheduler.preview(item.schedule, now, trainerSettings(state.settings));
+  const preview = scheduler.preview(scheduleOf(item, mode === 'cloze' ? { cloze: true } : null), now, trainerSettings(state.settings));
   const card = {
-    itemId: item.id, courseId: item.courseId, kind: item.kind, mode, isNew: item.schedule.state === 0,
+    itemId: item.id, courseId: item.courseId, kind: item.kind, mode, isNew: scheduleOf(item, mode === 'cloze' ? { cloze: true } : null).state === 0,
     intervals: Object.fromEntries(Object.entries(preview).map(([rating, next]) => [rating, intervalText(next, now)])),
   };
+  if (mode === 'apply') {
+    const choice = variant.type === 'choice';
+    const options = choice ? shuffled(variant.options.map((text, index) => ({ text, right: index === variant.answer })), random) : [];
+    return {
+      ...card, front: { instruction: choice ? 'Choose the answer.' : 'Type the answer.' },
+      apply: { id: variant.id, type: variant.type, question: variant.question, options, accept: choice ? [] : variant.accept, why: variant.why ?? null },
+      back: { text: `${item.prompt}\n\n${item.answer}`, audio: null },
+    };
+  }
   if (mode === 'recall') return { ...card, front: { text: item.prompt }, back: { text: item.answer, audio } };
   // A whole sentence is drawn as its coloured blocks instead of plain text.
   const drawn = item.sentence ? { meta: f.language ? `lang=${f.language}` : '', source: ['target', 'reading', 'meaning', 'literal', 'forms', 'tags'].filter(key => item.sentence[key]).map(key => `${key}: ${item.sentence[key]}`).join('\n') } : null;
@@ -131,17 +161,19 @@ function buildCard(state, item, now, random, options = {}) {
 /** Review is split in two: vocabulary (words and whole sentences) and concepts (patterns, concepts, facts, skills). */
 const KINDS = ['vocab', 'concepts'];
 const inKinds = (item, kinds) => (kinds === 'vocab' ? item.kind === 'vocab' : kinds === 'concepts' ? item.kind !== 'vocab' : true);
+/** Sentences belong to the sentence sitting and leave the word sitting; everything else is unchanged. */
+const inSitting = (item, scope) => (scope?.cloze ? cloze.clozeable(item) : scope?.kinds === 'vocab' ? !sentenceCard(item) : true);
 function scopeItems(state, scope) {
   const archived = new Set(state.courses.filter(c => c.archived).map(c => c.id));
   const known = new Set(state.courses.map(c => c.id));
-  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId) && (!scope?.unitId || i.unitId === scope.unitId) && (!scope?.lessonId || i.lessonId === scope.lessonId) && inKinds(i, scope?.kinds) && (!scope?.cloze || cloze.clozeable(i)));
+  return Object.values(state.items).filter(i => !i.suspended && known.has(i.courseId) && !archived.has(i.courseId) && (!scope?.courseId || i.courseId === scope.courseId) && (!scope?.unitId || i.unitId === scope.unitId) && (!scope?.lessonId || i.lessonId === scope.lessonId) && inKinds(i, scope?.kinds) && inSitting(i, scope));
 }
 const fromLesson = (item) => item.source === 'lesson';
 /** Where an item stands, in the learner's terms. */
 const STAGES = ['new', 'learning', 'familiar', 'known'];
 const KNOWN_AFTER_DAYS = 21;
-function stageOf(item) {
-  const s = item.schedule;
+function stageOf(item, scope) {
+  const s = scheduleOf(item, scope);
   if (s.state === 0) return 'new';
   if (s.state === 1 || s.state === 3) return 'learning';
   return s.stability >= KNOWN_AFTER_DAYS ? 'known' : 'familiar';
@@ -152,22 +184,24 @@ function newToday(state, now) {
 }
 /** Buckets in presentation order: learning steps that are ready, due reviews, new items, then learning steps coming up. */
 function queue(state, scope, now) {
-  const items = scopeItems(state, scope);
-  const learning = items.filter(i => i.schedule.state === 1 || i.schedule.state === 3).sort((a, b) => a.schedule.due - b.schedule.due);
-  const ready = learning.filter(i => i.schedule.due <= now);
-  const ahead = learning.filter(i => i.schedule.due > now && i.schedule.due <= now + LEARN_AHEAD);
-  const review = items.filter(i => i.schedule.state === 2 && scheduler.isDue(i.schedule, now, state.settings.dayStart)).sort((a, b) => a.schedule.due - b.schedule.due || a.createdAt - b.createdAt);
+  // An example sentence waits until its word has been met: the sentence sitting never introduces a word.
+  const items = scopeItems(state, scope).filter(i => !inContext(i, scope) || i.schedule.state !== 0), of = (i) => scheduleOf(i, scope);
+  const learning = items.filter(i => of(i).state === 1 || of(i).state === 3).sort((a, b) => of(a).due - of(b).due);
+  const ready = learning.filter(i => of(i).due <= now);
+  const ahead = learning.filter(i => of(i).due > now && of(i).due <= now + LEARN_AHEAD);
+  const review = items.filter(i => of(i).state === 2 && scheduler.isDue(of(i), now, state.settings.dayStart)).sort((a, b) => of(a).due - of(b).due || a.createdAt - b.createdAt);
   const allowance = Math.max(0, state.settings.newPerDay - newToday(state, now));
   // Words met in a lesson have already been taught, so the daily limit on new items does not hold them back.
-  const unseen = items.filter(i => i.schedule.state === 0).sort((a, b) => a.createdAt - b.createdAt);
-  const fresh = [...unseen.filter(fromLesson), ...unseen.filter(i => !fromLesson(i)).slice(0, allowance)];
-  return { ready, review, fresh, ahead, later: learning.filter(i => i.schedule.due > now + LEARN_AHEAD) };
+  // The same goes for the example sentence of a word that is already under way.
+  const unseen = items.filter(i => of(i).state === 0).sort((a, b) => a.createdAt - b.createdAt), taught = (i) => fromLesson(i) || inContext(i, scope);
+  const fresh = [...unseen.filter(taught), ...unseen.filter(i => !taught(i)).slice(0, allowance)];
+  return { ready, review, fresh, ahead, later: learning.filter(i => of(i).due > now + LEARN_AHEAD) };
 }
 function nextCard(state, scope, now, random = Math.random) {
   const q = queue(state, scope, now);
   const item = q.ready[0] ?? q.review[0] ?? q.fresh[0] ?? q.ahead[0] ?? null;
   const counts = { learning: q.ready.length + q.ahead.length, review: q.review.length, new: q.fresh.length };
-  const upcoming = [...q.ahead, ...q.later].map(i => i.schedule.due).sort((a, b) => a - b)[0] ?? null;
+  const upcoming = [...q.ahead, ...q.later].map(i => scheduleOf(i, scope).due).sort((a, b) => a - b)[0] ?? null;
   return { card: item ? buildCard(state, item, now, random, { cloze: !!scope?.cloze }) : null, counts, total: counts.learning + counts.review + counts.new, nextDueAt: item ? null : upcoming };
 }
 function rateCard(state, input, now) {
@@ -175,19 +209,22 @@ function rateCard(state, input, now) {
   if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 4) fail('Rate the card Again, Hard, Good or Easy.');
   if (!MODES.includes(input.mode)) fail('Unknown card type.');
   if (item.suspended) fail('That review item is suspended.');
-  const introduced = item.schedule.state === 0, before = stageOf(item);
-  item.schedule = scheduler.rate(item.schedule, input.rating, now, trainerSettings(state.settings));
-  item.latestRating = input.rating;
+  // A word's example sentence moves its own schedule and leaves the word's alone.
+  const scope = input.mode === 'cloze' ? { cloze: true } : null, context = inContext(item, scope);
+  const introduced = !context && item.schedule.state === 0, before = stageOf(item, scope);
+  const next = scheduler.rate(scheduleOf(item, scope), input.rating, now, trainerSettings(state.settings));
+  if (context) item.context = next; else { item.schedule = next; item.latestRating = input.rating; }
   item.modes = { ...(item.modes ?? {}), [input.mode]: input.rating };
   if (input.mode === 'cloze' && Number.isInteger(input.blank)) item.cloze = { last: input.blank };
+  if (input.mode === 'apply' && typeof input.variant === 'string') item.variant = { last: input.variant.slice(0, 40) };
   state.reviews.push({ at: now, itemId: item.id, rating: input.rating, source: 'trainer', mode: input.mode, ...(introduced ? { introduced: true, ...(fromLesson(item) ? { taught: true } : {}) } : {}) });
-  return { item, before, after: stageOf(item) };
+  return { item, before, after: stageOf(item, scope), due: next.due };
 }
 
 function statistics(state, scope, now) {
   const items = scopeItems(state, scope), ids = new Set(items.map(i => i.id));
   const states = { new: 0, learning: 0, review: 0, relearning: 0 };
-  for (const i of items) states[['new', 'learning', 'review', 'relearning'][i.schedule.state]]++;
+  for (const i of items) states[['new', 'learning', 'review', 'relearning'][scheduleOf(i, scope).state]]++;
   const { start } = scheduler.dayBounds(now, state.settings.dayStart);
   const activity = Array.from({ length: 14 }, (_, k) => ({ day: scheduler.studyDay(start - (13 - k) * 86400000 + 3600000, state.settings.dayStart), count: 0 }));
   const byDay = new Map(activity.map(a => [a.day, a]));
@@ -228,4 +265,4 @@ function sameWord(a, b) {
 }
 function duplicateKey(item) { return normalizeAnswer(item.fields?.term ?? item.answer); }
 
-module.exports = { KINDS, inKinds, sameWord, formOf, rivals, ambiguous, STAGES, KNOWN_AFTER_DAYS, stageOf, fromLesson, scopeItems, MODES, LEARN_AHEAD, AZURE_DEFAULT_VOICES, trainerSettings, canSpeak, voiceFor, modesFor, chooseMode, buildCard, queue, nextCard, rateCard, statistics, parseImport, duplicateKey, vocabBack, intervalText };
+module.exports = { KINDS, inKinds, inSitting, sentenceCard, scheduleOf, chooseVariant, sameWord, formOf, rivals, ambiguous, STAGES, KNOWN_AFTER_DAYS, stageOf, fromLesson, scopeItems, MODES, LEARN_AHEAD, AZURE_DEFAULT_VOICES, trainerSettings, canSpeak, voiceFor, modesFor, chooseMode, buildCard, queue, nextCard, rateCard, statistics, parseImport, duplicateKey, vocabBack, intervalText };

@@ -298,19 +298,29 @@ test('cloze: a sentence with one word missing, choices from the same course, and
   // A word's example: the word is cut out of it.
   const wordCard = trainer.buildCard(state, house, Date.now(), () => 0, { cloze: true });
   assert.deepEqual([wordCard.cloze.before, wordCard.cloze.after, wordCard.cloze.meaning, wordCard.cloze.answer.term], ['', 'ي كبير', 'my house is big', 'بيت']);
-  // In ordinary vocabulary review a sentence is sometimes a cloze card; a single word never is.
-  assert.ok(trainer.modesFor(sentence, state.settings.tts).includes('cloze'));
-  assert.ok(!trainer.modesFor(house, state.settings.tts).includes('cloze'));
-  // The cloze sitting holds only what can be blanked, and rating it moves the ordinary schedule.
-  const view = await host.call('get-state');
-  assert.deepEqual(view.courses[0].review.cloze, { total: 1, due: 0, fresh: 1 }); assert.equal(view.review.cloze.total, 1);
+  // Sentences are practised in the sentence sitting only: the word sitting never shows a gap, and never shows the sentence.
+  assert.ok(!trainer.modesFor(sentence, state.settings.tts).includes('cloze'));
+  assert.ok(trainer.sentenceCard(sentence)); assert.ok(!trainer.sentenceCard(house));
+  assert.ok(!trainer.scopeItems(state, { kinds: 'vocab' }).includes(sentence), 'a sentence leaves the word sitting');
+  assert.ok(trainer.scopeItems(state, { kinds: 'vocab', cloze: true }).includes(sentence));
+  assert.equal(trainer.queue(state, { kinds: 'vocab', cloze: true }, Date.now()).fresh[0], sentence, 'a lesson sentence is ready at once');
+  // A word's example waits until the word itself has been met, then runs on a schedule of its own.
+  let view = await host.call('get-state');
+  assert.deepEqual(view.courses[0].review.cloze, { total: 1, due: 0, fresh: 0 }); assert.equal(view.review.cloze.total, 1);
+  assert.equal((await host.call('next-card', { courseId: course.id, cloze: true })).total, 0);
+  await host.call('rate-card', { itemId: house.id, mode: 'production', rating: 3, requestId: 'w1', courseId: course.id, kinds: 'vocab' });
+  const word = (await host.call('list-items', { courseId: course.id })).find(i => i.id === house.id);
+  assert.equal(word.schedule.state, 1);
+  view = await host.call('get-state');
+  assert.deepEqual(view.courses[0].review.cloze, { total: 1, due: 0, fresh: 1 });
   let next = await host.call('next-card', { courseId: course.id, cloze: true });
-  assert.equal(next.total, 1); assert.equal(next.card.mode, 'cloze'); assert.equal(next.card.itemId, house.id);
+  assert.equal(next.total, 1); assert.equal(next.card.mode, 'cloze'); assert.equal(next.card.itemId, house.id); assert.equal(next.card.isNew, true);
   next = await host.call('rate-card', { itemId: house.id, mode: 'cloze', rating: 4, blank: next.card.cloze.blank, requestId: 'c1', courseId: course.id, cloze: true });
-  assert.equal(next.card, null);
+  assert.equal(next.card, null); assert.equal(next.rated.before, 'new'); assert.notEqual(next.rated.after, 'new');
   const after = (await host.call('list-items', { courseId: course.id })).find(i => i.id === house.id);
-  assert.equal(after.schedule.state, 2);
-  assert.equal((await host.call('next-card', { courseId: course.id, kinds: 'vocab' })).total, 3, 'the other words are still waiting in ordinary review');
+  assert.equal(after.context.state, 2, 'the sentence schedule moved');
+  assert.deepEqual(after.schedule, word.schedule, 'the word schedule did not');
+  assert.equal((await host.call('next-card', { courseId: course.id, kinds: 'vocab' })).total, 4, 'the words are still waiting in the word sitting');
   const practice = await host.call('practice-cards', { courseId: course.id, cloze: true });
   assert.equal(practice.cards.length, 1); assert.ok(practice.cards.every(c => c.mode === 'cloze'));
 });
@@ -346,4 +356,53 @@ test('review fixes: a repeated lesson still counts as taken, so its unit is not 
   assert.equal(domain.lessonTaken({ status: 'done', session: null, pastChatIds: [] }), true);
   const unit = { lessons: [{ status: 'todo', session: null, pastChatIds: ['chat_old'] }], quiz: { attempts: [] } };
   assert.equal(domain.started({ modules: [{ units: [unit] }] }), true);
+});
+
+test('concepts are reviewed as questions the app marks, written once in the background', async t => {
+  const { cleanVariants } = require('../src/variants.cjs');
+  const answers = require('../src/answers.cjs');
+  const { host, course } = await list(t);
+  await host.call('add-item', { courseId: course.id, item: { kind: 'pattern', prompt: 'Chain rule', answer: 'Outer derivative times inner derivative.' } });
+  await host.call('add-item', { courseId: course.id, item: { kind: 'fact', prompt: 'Capital of Syria?', answer: 'Damascus' } });
+  const [rule, fact] = await host.call('list-items', { courseId: course.id });
+  // The first concept sitting starts the writer; until it is done the card is a plain one.
+  let next = await host.call('next-card', { courseId: course.id, kinds: 'concepts' });
+  assert.equal(next.card.mode, 'recall'); assert.deepEqual(next.questions, { writing: true, error: null });
+  const task = host.pendingTask('write-variants-v1'); assert.ok(task);
+  assert.match(task.prompt, /1\. \[pattern\][\s\S]*Prompt: Chain rule[\s\S]*2\. \[fact\]/);
+  await host.finish(task.id, 'succeeded', { items: [{ n: 1, variants: [
+    { type: 'choice', question: 'Differentiate $(2x+1)^3$.', options: ['$6(2x+1)^2$', '$3(2x+1)^2$', '$6x(2x+1)^2$', '$(2x+1)^2$'], answer: 0, why: 'Outer 3(…)², inner 2.' },
+    { type: 'typed', question: 'If $y=(3x)^2$, what is $y\'(1)$?', accept: ['18'], why: '2·3x·3 at x = 1.' },
+    { type: 'choice', question: 'Broken key', options: ['a', 'b', 'c'], answer: 7, why: '' },
+    { type: 'choice', question: 'Repeated options', options: ['a', 'a ', 'c'], answer: 0, why: '' },
+    { type: 'typed', question: 'No key', accept: [], why: '' },
+  ] }] });
+  await new Promise(resolve => setImmediate(resolve));
+  const saved = await host.call('list-items', { courseId: course.id });
+  assert.deepEqual(saved.find(i => i.id === rule.id).variants.map(v => [v.id, v.type]), [['v1', 'choice'], ['v2', 'typed']], 'questions the app could not mark are dropped');
+  assert.equal(saved.find(i => i.id === fact.id).variants, undefined); assert.equal(saved.find(i => i.id === fact.id).variantsChecked, true);
+  assert.equal(host.tasks.size, 1, 'a concept the reply skipped is not sent again');
+  next = await host.call('next-card', { courseId: course.id, kinds: 'concepts' });
+  assert.deepEqual(next.questions, { writing: false, error: null });
+  assert.equal(next.card.itemId, rule.id); assert.equal(next.card.mode, 'apply');
+  const first = next.card.apply;
+  if (first.type === 'choice') { assert.equal(first.options.length, 4); assert.deepEqual(first.options.filter(o => o.right).map(o => o.text), ['$6(2x+1)^2$']); }
+  else assert.deepEqual(first.accept, ['18']);
+  assert.match(next.card.back.text, /Chain rule[\s\S]*Outer derivative/);
+  // The next time the same concept comes up it asks the other question.
+  await host.call('rate-card', { itemId: rule.id, mode: 'apply', rating: 1, variant: first.id, requestId: 'a1', courseId: course.id, kinds: 'concepts' });
+  const again = (await host.call('practice-cards', { courseId: course.id, kinds: 'concepts' })).cards.find(c => c.itemId === rule.id);
+  assert.equal(again.mode, 'apply'); assert.notEqual(again.apply.id, first.id);
+  assert.equal((await host.call('practice-cards', { courseId: course.id, kinds: 'concepts' })).cards.find(c => c.itemId === fact.id).mode, 'recall', 'a concept without questions stays a plain card');
+  // Asking for a fresh set clears the old one and starts the writer again; a failure is reported and not retried at once.
+  assert.deepEqual(await host.call('rewrite-variants', { itemId: rule.id }), { started: true });
+  const retry = host.pendingTask('write-variants-v1');
+  await host.finish(retry.id, 'failed', undefined, { code: 'timeout', message: 'timed out' });
+  await new Promise(resolve => setImmediate(resolve));
+  next = await host.call('next-card', { courseId: course.id, kinds: 'concepts' });
+  assert.equal(next.questions.writing, false); assert.match(next.questions.error, /failed \(timed out\)/);
+  assert.equal(host.pendingTask('write-variants-v1'), undefined);
+  // Typed answers: a number may be written another way; words are compared as elsewhere.
+  assert.equal(cleanVariants([{ type: 'typed', question: 'q', accept: ['0.25', '0.25', ''], why: '' }])[0].accept.length, 1);
+  for (const [key, given, right] of [['0.25', '1/4', true], ['0.25', '0,25', true], ['0.25', '25%', true], ['18', '18.0', true], ['18', '19', false], ['1,000', '1000', true], ['-3', '−3', true], ['Damascus', 'damascus.', true], ['Damascus', 'Aleppo', false], ['12', '3 m', false]]) assert.equal(answers.answerMatches([key], given), right, `${key} / ${given}`);
 });

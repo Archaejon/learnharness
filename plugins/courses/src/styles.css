@@ -413,3 +413,17 @@
 .cr-root .cr-cloze-gap.cr-cloze-shown { background: color-mix(in srgb, var(--cr-blue) 14%, transparent); }
 .cr-root .cr-word:focus-visible { outline: 2px solid var(--cr-blue); outline-offset: 1px; }
 .cr-root .cr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Concept questions: a question that uses the idea, with choices or a typed answer. */
+.cr-root .cr-apply { text-align: start; }
+.cr-root .cr-apply-question { font-size: 17px; margin: 4px 0 14px; }
+.cr-root .cr-apply-options { grid-template-columns: 1fr; }
+.cr-root .cr-apply-option { justify-content: flex-start; text-align: start; gap: 10px; }
+.cr-root .cr-apply-option-text { flex: 1; min-width: 0; }
+.cr-root .cr-apply-option-markdown > :first-child { margin-top: 0; }
+.cr-root .cr-apply-option-markdown > :last-child { margin-bottom: 0; }
+.cr-root .cr-apply-why { margin: 8px 0 0; }
+.cr-root .cr-apply-key { text-align: center; }
+.cr-root .cr-apply-idea { margin: 14px 0 0; font-size: 12.5px; text-align: center; }
+.cr-root .cr-apply-rewrite { display: block; margin: 14px auto 0; }
+.cr-root input.cr-typed.cr-right { border-color: var(--cr-green); }
+.cr-root input.cr-typed.cr-wrong { border-color: var(--cr-red); }

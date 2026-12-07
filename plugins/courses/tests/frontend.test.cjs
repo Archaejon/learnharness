@@ -140,8 +140,8 @@ test('new course → intake session → outline → planned unit → lesson → 
   // Practice beside the lessons: every item of the unit, no ratings, no schedule change.
   const before = JSON.stringify((await f.host.call('list-items', { courseId: (await f.host.call('get-state')).courses[0].id })).map(i => i.schedule));
   f.container.querySelector('.cr-node-tile').click(); await f.settle();
-  const practice = () => [...f.document.querySelectorAll('[role=dialog]')].find(d => d.getAttribute('aria-label') === 'Vocabulary practice');
-  assert.match(practice().textContent, /Vocabulary practice: Suffixes on nouns/); assert.match(practice().textContent, /1 of 1 · practice does not change your review schedule/);
+  const practice = () => [...f.document.querySelectorAll('[role=dialog]')].find(d => d.getAttribute('aria-label') === 'Words practice');
+  assert.match(practice().textContent, /Words practice: Suffixes on nouns/); assert.match(practice().textContent, /1 of 1 · practice does not change your review schedule/);
   await f.click('Show answer', practice());
   assert.equal(f.buttons(practice()).some(b => b.textContent === 'Good'), false, 'no ratings in practice');
   await f.click('Finish', practice());
@@ -257,9 +257,9 @@ test('a vocabulary list: create, import through the item browser, then review in
   // Review from the browser: the surface closes and the trainer opens.
   await f.click('Review now', browser());
   // Words and concepts are reviewed apart: the two words first, the fact in a sitting of its own.
-  let label = 'Vocabulary review';
+  let label = 'Words review';
   const trainer = () => [...f.document.querySelectorAll('[role=dialog]')].find(d => d.getAttribute('aria-label') === label);
-  assert.equal(browser(), undefined); assert.match(trainer().textContent, /Vocabulary review: Damascene words/); assert.match(trainer().textContent, /0 learning · 0 due · 2 new/);
+  assert.equal(browser(), undefined); assert.match(trainer().textContent, /Words review: Damascene words/); assert.match(trainer().textContent, /0 learning · 0 due · 2 new/);
   let rated = 0;
   const sitting = async () => { for (let guard = 0; guard < 12 && !/Nothing more to review right now/.test(trainer().textContent); guard++) {
     const input = trainer().querySelector('input.cr-typed');
@@ -274,12 +274,27 @@ test('a vocabulary list: create, import through the item browser, then review in
   assert.match(trainer().textContent, /2 items: 2 in review/);
   await f.click('Close', trainer());
   await f.notify();
-  assert.doesNotMatch(f.container.textContent, /Vocabulary \(/);
+  assert.doesNotMatch(f.container.textContent, /Words \(/);
+  // A concept is asked as a question the app marks. The questions are written in the background the first time.
+  const courseId = (await f.host.call('get-state')).courses[0].id;
+  await f.host.call('next-card', { courseId, kinds: 'concepts' });
+  await f.host.finish(f.host.pendingTask('write-variants-v1').id, 'succeeded', { items: [{ n: 1, variants: [{ type: 'choice', question: 'Which fits?', options: ['right one', 'wrong one', 'other one'], answer: 0, why: 'Because of the rule.' }] }] });
+  await f.settle();
   label = 'Concepts review';
   await f.click('Concepts (1)');
   assert.match(trainer().textContent, /Concepts review/); assert.doesNotMatch(trainer().textContent, /house/);
-  await sitting();
-  assert.equal(rated, 3);
+  assert.match(trainer().textContent, /Use it/); assert.match(trainer().textContent, /Which fits\?/);
+  assert.equal(f.buttons(trainer()).some(b => b.textContent === 'Good'), false, 'the app marks it: no self-rating');
+  [...trainer().querySelectorAll('.cr-apply-option')].find(b => /wrong one/.test(b.textContent)).click(); await f.settle();
+  assert.match(trainer().textContent, /✗ Not right/); assert.match(trainer().textContent, /Because of the rule/); assert.match(trainer().textContent, /The idea this question uses/);
+  assert.ok(trainer().querySelector('.cr-apply-option.cr-right')); assert.ok(trainer().querySelector('.cr-apply-option.cr-wrong'));
+  await f.click('Next', trainer());
+  assert.match(trainer().textContent, /Not yet: this one comes back/);
+  [...trainer().querySelectorAll('.cr-apply-option')].find(b => /right one/.test(b.textContent)).click(); await f.settle();
+  assert.match(trainer().textContent, /✓ Correct/); assert.ok(f.buttons(trainer()).some(b => b.textContent === 'That was a guess'));
+  await f.click('Next', trainer());
+  for (let guard = 0; guard < 6 && !/Nothing more to review right now/.test(trainer().textContent); guard++) { [...trainer().querySelectorAll('.cr-apply-option')].find(b => /right one/.test(b.textContent)).click(); await f.settle(); await f.click('Next', trainer()); }
+  assert.match(trainer().textContent, /Nothing more to review right now/);
   await f.click('Close', trainer());
   await f.notify();
   assert.match(f.container.textContent, /3 items · 0 due · 0 new today/);

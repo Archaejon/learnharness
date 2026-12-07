@@ -14,6 +14,7 @@ const { createVideos } = require('./videos.cjs');
 const { createWords } = require('./words.cjs');
 const { createAsk } = require('./ask.cjs');
 const { createAdvisor } = require('./advisor.cjs');
+const { createVariants } = require('./variants.cjs');
 
 const fail = (message) => { throw new Error(message); };
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'interrupted'];
@@ -393,6 +394,7 @@ function activate(ctx) {
               if (wordBook) { wordBook.absorb(s, r.items); wordBook.collect(s, r.lesson.id, Date.now()); r.lesson.outcome.words = Object.values(s.items).filter(i => !i.sentence && i.lessonId === r.lesson.id && i.source === 'lesson').length; }
               return { courseId: r.course.id, unitId: r.unit.id, items: r.items.length, words: r.lesson.outcome.words ?? 0, repair: r.repair?.title ?? null, unitLessonsDone: r.unitLessonsDone, quizStatus: r.unit.quiz.status };
             });
+            if (result.items) void questionBook?.auto(result.courseId).catch(() => {}); // ready by the time the concepts come up for review
             if (result.unitLessonsDone) { if (result.quizStatus === 'none' || result.quizStatus === 'failed') autoStart('quiz', result.unitId); autoPlanNext(result.courseId); }
             return toolText([
               `Lesson recorded as complete. ${result.items} review item${result.items === 1 ? '' : 's'} scheduled for future warm-ups.`,
@@ -432,7 +434,7 @@ function activate(ctx) {
   // ── view model ────────────────────────────────────────────────────────────
   function sessionIds() { try { return new Set(ctx.learning.listSessions().map(s => s.id)); } catch { return null; } }
   // `input` is created after the first handlers are declared; the view only runs later.
-  let readingLibrary = null, videoLibrary = null, wordBook = null;
+  let readingLibrary = null, videoLibrary = null, wordBook = null, questionBook = null;
   const inputTotals = (s, courseId) => ({ ...(readingLibrary ? readingLibrary.totals(s, courseId) : { readings: 0, finished: 0, seconds: 0, working: false }), ...(videoLibrary ? videoLibrary.totals(s, courseId) : { videos: 0, watched: 0, videoSeconds: 0 }) });
   function activity(taskId) { if (!taskId) return undefined; try { const t = ctx.workers.get(taskId); return t.activity || t.status; } catch { return undefined; } }
   /** One half of the review (vocabulary or concepts): how many items, and how many wait now. */
@@ -455,7 +457,7 @@ function activate(ctx) {
             activity: u.quiz.status === 'generating' ? activity(u.quiz.taskId) : undefined,
             attempts: u.quiz.attempts.map(a => ({ at: a.at, score: a.score, passed: a.passed })),
           },
-          items: (() => { const own = items.filter(i => i.unitId === u.id); return { total: own.length, vocab: own.filter(i => !i.suspended && i.kind === 'vocab').length, cloze: own.filter(i => !i.suspended && cloze.clozeable(i)).length, concepts: own.filter(i => !i.suspended && i.kind !== 'vocab').length, vocabDue: own.filter(i => !i.suspended && i.kind === 'vocab' && i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length, conceptsDue: own.filter(i => !i.suspended && i.kind !== 'vocab' && i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length, due: own.filter(i => i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
+          items: (() => { const own = items.filter(i => i.unitId === u.id); return { total: own.length, vocab: own.filter(i => !i.suspended && i.kind === 'vocab' && !trainer.sentenceCard(i)).length, cloze: own.filter(i => !i.suspended && cloze.clozeable(i)).length, concepts: own.filter(i => !i.suspended && i.kind !== 'vocab').length, vocabDue: own.filter(i => !i.suspended && i.kind === 'vocab' && i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length, conceptsDue: own.filter(i => !i.suspended && i.kind !== 'vocab' && i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length, due: own.filter(i => i.schedule.state !== 0 && scheduler.isDue(i.schedule, now, s.settings.dayStart)).length }; })(),
           exams: Object.entries(u.exams ?? {}).filter(([chatId]) => exists(chatId)).map(([chatId, e]) => ({ chatId, startedAt: e.startedAt, report: e.report ?? null })),
           lessons: u.lessons.map(l => {
             const chatId = l.session?.chatId ?? null, missing = !!chatId && !exists(chatId);
@@ -497,6 +499,8 @@ function activate(ctx) {
   videoLibrary = createVideos({ ctx, store, change, register, domain });
   // Words collected from lessons, and how well each is known (words.cjs).
   wordBook = createWords({ ctx, store, change, register, domain, notify, resolveModel, observers, isDisposed: () => disposed || ctx.signal.aborted });
+  // Practice questions for concepts, written once in the background (variants.cjs).
+  questionBook = createVariants({ ctx, store, change, register, domain, resolveModel, observers, isDisposed: () => disposed || ctx.signal.aborted });
   createAsk({ ctx, store, register, domain, resolveModel });
   advisor = createAdvisor({ ctx, store, change, register, bound, tool, toolText, sessionIds, chatId, view, autoPlanNext });
 
@@ -682,6 +686,7 @@ function activate(ctx) {
     const c = domain.course(store.get(), input.courseId);
     if (c.design?.status === 'designing' && c.design.taskId) { try { ctx.workers.cancel(c.design.taskId); } catch { /* already finished */ } }
     for (const { unit } of domain.units(c)) for (const j of [unit.plan, unit.quiz]) if (j.taskId && ['planning', 'generating'].includes(j.status)) { try { ctx.workers.cancel(j.taskId); } catch { /* already finished */ } }
+    questionBook?.cancel(c); if (c.tagging?.status === 'working' && c.tagging.taskId) { try { ctx.workers.cancel(c.tagging.taskId); } catch { /* already finished */ } }
     const readings = readingLibrary.removeCourse(c.id), videos = videoLibrary.removeCourse(c.id);
     change(s => {
       readings.apply(s); videos.apply(s);
@@ -718,15 +723,22 @@ function activate(ctx) {
   register('unit-practice', input => {
     const s = store.get(), { course: c, unit } = domain.locateUnit(s, input.unitId), now = Date.now();
     const order = new Map(unit.lessons.map((l, i) => [l.id, i]));
-    const items = Object.values(s.items).filter(i => i.unitId === unit.id && !i.suspended && trainer.inKinds(i, input.cloze === true ? 'vocab' : input.kinds) && (input.cloze !== true || cloze.clozeable(i))).sort((a, b) => (order.get(a.lessonId) ?? 99) - (order.get(b.lessonId) ?? 99) || a.createdAt - b.createdAt);
+    const items = Object.values(s.items).filter(i => i.unitId === unit.id && !i.suspended && trainer.inKinds(i, input.cloze === true ? 'vocab' : input.kinds) && trainer.inSitting(i, input.cloze === true ? { cloze: true } : { kinds: input.kinds })).sort((a, b) => (order.get(a.lessonId) ?? 99) - (order.get(b.lessonId) ?? 99) || a.createdAt - b.createdAt);
     return { courseTitle: c.title, unitTitle: unit.title, cards: batch(s, () => items.map(item => trainer.buildCard(s, item, now, undefined, { cloze: input.cloze === true }))) };
   });
-  register('next-card', async input => { const scope = scopeOf(input), tagging = scope?.kinds === 'concepts' ? false : !!(await wordBook?.autoTag(scope?.courseId ?? null)); const now = Date.now(), s = store.get(); return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now), tagging }; });
+  register('next-card', async input => {
+    const scope = scopeOf(input), concepts = scope?.kinds === 'concepts';
+    const tagging = concepts ? false : !!(await wordBook?.autoTag(scope?.courseId ?? null));
+    // Concepts are asked as questions the app can mark; the questions are written here the first time they are needed.
+    const questions = concepts && questionBook ? await questionBook.auto(scope?.courseId ?? null) : null;
+    const now = Date.now(), s = store.get();
+    return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now), tagging, ...(questions ? { questions } : {}) };
+  });
   const rateReceipts = new Map(); // a retried rating must not be applied twice
   register('rate-card', input => {
     if (typeof input.requestId !== 'string' || !input.requestId) fail('Missing request ID.');
     if (!rateReceipts.has(input.requestId)) {
-      const rated = change(s => { const now = Date.now(), r = trainer.rateCard(s, input, now); return { itemId: r.item.id, before: r.before, after: r.after, due: r.item.schedule.due, rating: input.rating }; }, typeof input.itemId === 'string' && Object.hasOwn(store.get().items, input.itemId) ? store.get().items[input.itemId].courseId : undefined);
+      const rated = change(s => { const now = Date.now(), r = trainer.rateCard(s, input, now); return { itemId: r.item.id, before: r.before, after: r.after, due: r.due, rating: input.rating }; }, typeof input.itemId === 'string' && Object.hasOwn(store.get().items, input.itemId) ? store.get().items[input.itemId].courseId : undefined);
       rateReceipts.set(input.requestId, rated);
       if (rateReceipts.size > 200) rateReceipts.delete(rateReceipts.keys().next().value);
     }

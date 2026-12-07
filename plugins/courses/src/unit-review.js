@@ -12,7 +12,7 @@ export function openUnitReview({ ctx, kit, speech, course, unit, signal, openLes
     if (unit.summary) root.append(el('p', '', unit.summary));
     const actions = el('div', 'cr-actions'); root.append(actions);
     if (unit.items.vocab) kit.button(actions, `Practise ${unit.items.vocab} word${unit.items.vocab === 1 ? '' : 's'}`, () => { handle?.dispose(); practise('vocab'); }, s, { variant: 'default' });
-    if (unit.items.cloze) kit.button(actions, `Cloze: ${unit.items.cloze} sentence${unit.items.cloze === 1 ? '' : 's'}`, () => { handle?.dispose(); practise('cloze'); }, s);
+    if (unit.items.cloze) kit.button(actions, `Practise ${unit.items.cloze} sentence${unit.items.cloze === 1 ? '' : 's'}`, () => { handle?.dispose(); practise('cloze'); }, s);
     if (unit.items.concepts) kit.button(actions, `Practise ${unit.items.concepts} concept${unit.items.concepts === 1 ? '' : 's'}`, () => { handle?.dispose(); practise('concepts'); }, s, unit.items.vocab ? {} : { variant: 'default' });
     root.append(el('h3', 'cr-subheading', 'What this unit is for'));
     const objectives = el('ul', 'cr-targets'); for (const objective of unit.objectives) objectives.append(el('li', '', objective)); root.append(objectives);

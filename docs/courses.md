@@ -119,7 +119,19 @@ The record is protected: lessons that were taken, their outcomes, review items a
 
 `plugins/courses/src/trainer.cjs` decides what comes next: learning steps that are ready, then due reviews, then new items up to the daily allowance, then learning steps due within twenty minutes. Items the teacher records at the end of a lesson enter as reviews (being taught and checked counts as the first review). Words collected from sentence blocks, and hand-added or imported items, start as "new"; only the last two count against the daily allowance. The schedule belongs to the item; the route used to test it (read, produce, listen, or plain recall) is chosen per presentation, weighted toward the route last rated lowest, in the same way Flashcards chooses a cue.
 
-Review comes in two halves that are never mixed in one sitting: **vocabulary** (items of kind `vocab`: words and whole sentences) and **concepts** (patterns, concepts, facts and skills that lessons record). Every entry point names its half: the course rail has a Vocabulary line and a Concepts line, each with its own count, Review button and list page; a lesson row and a unit have separate Words and Concepts practice; with several courses the header has Vocabulary and Concepts buttons that review that half across all of them. In the backend this is `kinds: 'vocab' | 'concepts'` on the review scope (`next-card`, `rate-card`, `practice-cards`, `unit-practice`, `words`); without it the scope covers both, which only the lesson warm-up uses.
+Review comes in three sittings that are never mixed, because each asks something different:
+
+| Sitting | Holds | The learner | It shows |
+|---|---|---|---|
+| **Words** | single words | recalls the word, its meaning, or hears it; rates Again/Hard/Good/Easy | the word is remembered |
+| **Sentences** | lesson sentences, and the example sentence of any word already met | fills in the one missing word (choices or typing); the app marks it | the word can be used in context |
+| **Concepts** | patterns, concepts, facts and skills that lessons record | answers a question that uses the idea (choices, or a typed number or word); the app marks it | the idea can be applied |
+
+In Sentences and Concepts a right answer counts as Good and a wrong or shown one as Again; "That was a guess" (Hard) and "I knew it: a slip" (Good) let the learner correct the mark. A lesson sentence is one item with its own schedule and no longer appears among the words. A word's example sentence runs on a second schedule on the same item (`item.context`), so rating the word never moves its sentence and the other way round; it joins the Sentences sitting once the word has been met.
+
+**Concept questions.** A concept's questions (`item.variants`, three to five per concept, `choice` or `typed`) are written by the planning model in the background: when a lesson that recorded items completes, and when a Concepts sitting opens and some concept has none (`src/variants.cjs`, worker `write-variants-v1`, eight concepts per call). Review itself uses no model. Questions the app could not mark for certain (a key outside the options, repeated options, no accepted answer) are dropped; a concept left with none is shown as the old plain card. A typed number matches the key written another way (`1/4`, `0,25`, `25%`; within 0.5%); formulas are asked as choices, since Courses has no formula checker. Each review asks a different question from the last one, and "Write new ones" on a card replaces a concept's set. A failed run is retried after an hour.
+
+Every entry point names its half: the course rail has a Vocabulary line and a Concepts line, each with its own count, Review button and list page; a lesson row and a unit have separate Words and Concepts practice; with several courses the header has Vocabulary and Concepts buttons that review that half across all of them. In the backend this is `kinds: 'vocab' | 'concepts'` on the review scope (`next-card`, `rate-card`, `practice-cards`, `unit-practice`, `words`); without it the scope covers both, which only the lesson warm-up uses.
 
 Every card has **Ask a question** under it, for a word or sentence that does not make sense. The question goes to the planning model in one direct call (`ask-item`, `ctx.inference.complete`, purpose `user`) together with the card: word or sentence, transliteration, meaning, form, example and the lesson it came from. The answer is shown under the card and follow-ups carry the earlier exchange. Asking does not rate the card or move the schedule, and nothing is stored.
 
@@ -143,13 +155,13 @@ Marking a text as read still makes all its words count as met, as before. Words 
 
 ## Cloze: sentences with one word missing
 
-Whole sentences are practised cloze-style; single words keep the card review above.
+Whole sentences are practised with one word missing; single words keep the card review above.
 
 - **The card.** The sentence is shown with one word blanked, its reading with the same gap, and the translation. The learner picks from up to four choices (keys 1–4) or types the word ("Type it instead" switches, and the choice is remembered). Hint shows what the missing word means; Listen plays the whole sentence. After answering, the gap is filled and coloured, the full sentence is shown and played, and the usual Again/Hard/Good/Easy buttons appear with Good or Again suggested from the answer.
 - **Which word is blanked.** For a lesson sentence, any of its numbered blocks: words that are new or still being learned in the course's word list are favoured, and the block used last time is avoided. For a single word with an example sentence, the word is cut out of its example.
 - **Choices.** Other words of the same course and language, closest in length first. With no other words, the sentence's own other words are used; with none at all, the card is typed.
-- **Where.** Sentences turn up as cloze cards now and then in ordinary vocabulary review. A **Cloze** sitting (course header, course rail, the all-courses header) holds only cloze cards: every sentence, plus every word that has an example sentence. A unit's Cloze tile is practice that does not move the schedule.
-- **Schedule.** A cloze answer rates the same item as any other card for that sentence or word; there is one schedule per item (`src/cloze.cjs`, mode `cloze`).
+- **Where.** Only in the **Sentences** sitting (course header, course rail, the all-courses header) and the unit's Sentences practice tile.
+- **Schedule.** A sentence item has its own schedule; a word's example uses `item.context`, apart from the word's own (`src/cloze.cjs`, `src/trainer.cjs` `scheduleOf`).
 
 ## Words: collected from lessons, practised with feedback
 
