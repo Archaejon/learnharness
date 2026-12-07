@@ -13,6 +13,7 @@
 - [ExtractionRunUsage](#extractionrunusage) — supporting declaration
 - [ExtractionStageUsage](#extractionstageusage) — supporting declaration
 - [ImageSnapshot](#imagesnapshot) — supporting declaration
+- [SessionRegion](#sessionregion) — supporting declaration
 - [SideChatAnchor](#sidechatanchor) — supporting declaration
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
@@ -159,6 +160,7 @@ export interface ChatRecord {
     imageSnapshots?: Record<string, ImageSnapshot>;
     kind?: ChatKind;
     unlisted?: true;
+    region?: SessionRegion;
     tree?: PlanTree;
     turns?: TurnUsage[];
     extractions?: ExtractionRunUsage[];
@@ -168,7 +170,7 @@ export interface ChatRecord {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionRegion](contracts-chat.md#sessionregion), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -180,6 +182,7 @@ export interface ChatRecord {
 - [imageSnapshots](#chatrecord-imagesnapshots)
 - [kind](#chatrecord-kind)
 - [unlisted](#chatrecord-unlisted)
+- [region](#chatrecord-region)
 - [tree](#chatrecord-tree)
 - [turns](#chatrecord-turns)
 - [extractions](#chatrecord-extractions)
@@ -241,6 +244,16 @@ else: openable by URL, a graph source, searchable from that screen.
 
 ```ts
 unlisted?: true;
+```
+
+### ChatRecord region
+
+Which region of the knowledge graph this session's propositions belong
+to, when it is not a region of its own: sessions sharing a region id
+(a course's lessons) draw as one region under this label.
+
+```ts
+region?: SessionRegion;
 ```
 
 ### ChatRecord tree
@@ -362,11 +375,6 @@ thinkingLevel?: ThinkingLevel;
 
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
 
-Saved-session summary with a message count instead of full history.
-Phase and pending-input flags derive from native transcript events.
-Live turn/compaction state is added separately in ChatListItem, not
-inferred from the saved record.
-
 ```ts
 export interface ChatSummary {
     id: string;
@@ -375,6 +383,7 @@ export interface ChatSummary {
     updatedAt: string;
     kind: ChatKind;
     unlisted?: true;
+    region?: SessionRegion;
     messageCount: number;
     phase: Phase3;
     pendingQuestion: boolean;
@@ -383,7 +392,7 @@ export interface ChatSummary {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [Phase3](phases.md#phase3).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [Phase3](phases.md#phase3), [SessionRegion](contracts-chat.md#sessionregion).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -393,6 +402,7 @@ export interface ChatSummary {
 - [updatedAt](#chatsummary-updatedat)
 - [kind](#chatsummary-kind)
 - [unlisted](#chatsummary-unlisted)
+- [region](#chatsummary-region)
 - [messageCount](#chatsummary-messagecount)
 - [phase](#chatsummary-phase)
 - [pendingQuestion](#chatsummary-pendingquestion)
@@ -437,6 +447,14 @@ See ChatRecord.unlisted.
 
 ```ts
 unlisted?: true;
+```
+
+### ChatSummary region
+
+See ChatRecord.region.
+
+```ts
+region?: SessionRegion;
 ```
 
 ### ChatSummary messageCount
@@ -645,6 +663,41 @@ width: number;
 
 ```ts
 height: number;
+```
+
+## SessionRegion
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+Saved-session summary with a message count instead of full history.
+Phase and pending-input flags derive from native transcript events.
+Live turn/compaction state is added separately in ChatListItem, not
+inferred from the saved record.
+
+A graph region shared by several sessions.
+
+```ts
+export interface SessionRegion {
+    id: string;
+    label: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#sessionregion-id)
+- [label](#sessionregion-label)
+
+### SessionRegion id
+
+```ts
+id: string;
+```
+
+### SessionRegion label
+
+```ts
+label: string;
 ```
 
 ## SideChatAnchor

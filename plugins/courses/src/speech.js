@@ -37,14 +37,15 @@ export function createSpeech(ctx, getSettings) {
       if (voice) utterance.voice = voice;
       if (language) utterance.lang = language;
       utterance.rate = settings().rate ?? 0.9;
-      utterance.onend = () => resolve(); utterance.onerror = event => reject(new Error(`The built-in voice failed (${event.error || 'unknown error'}).`));
+      // Being cut off by the next phrase or by Stop is not a failure.
+      utterance.onend = () => resolve(true); utterance.onerror = event => (event.error === 'interrupted' || event.error === 'canceled' ? resolve(false) : reject(new Error(`The built-in voice failed (${event.error || 'unknown error'}).`)));
       synth.cancel(); synth.speak(utterance);
     });
   }
-  /** Speak one phrase; resolves when playback ends. A new call interrupts the previous one. */
+  /** Speak one phrase. Resolves true when it played to the end, false when it was stopped or cut off by another phrase. */
   async function speak(text, language) {
     const phrase = String(text ?? '').replace(/\s+/g, ' ').trim();
-    if (!phrase) return;
+    if (!phrase) return true;
     const provider = settings().provider;
     if (provider === 'off') throw new Error('Speech is turned off. Choose a provider in Courses settings.');
     stop();
@@ -57,12 +58,13 @@ export function createSpeech(ctx, getSettings) {
     }
     const player = new Audio(clips.get(key));
     current = player;
-    await new Promise((resolve, reject) => {
-      player.onended = resolve; player.onpause = resolve;
+    const ended = await new Promise((resolve, reject) => {
+      player.onended = () => resolve(true); player.onpause = () => resolve(player.ended);
       player.onerror = () => reject(new Error('The audio could not be played.'));
       player.play().catch(reject);
     });
     if (current === player) current = null;
+    return ended;
   }
   /** A small play button; errors are shown beside it, never thrown at the page. */
   function playButton(parent, kit, getPhrase, signal, options = {}) {

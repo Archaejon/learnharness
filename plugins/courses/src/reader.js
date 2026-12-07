@@ -136,6 +136,8 @@ export function openInput({ ctx, kit, speech, course, unit = null, signal, onCha
         }
         const preview = el('div', 'cr-input-results'); body.append(preview);
         let fetched = null;
+        // A preview belongs to the passage it was fetched for.
+        const stale = () => { fetched = null; }; ref.addEventListener('input', stale, { signal: ds }); cantillation?.addEventListener('change', stale, { signal: ds });
         const look = run(async () => {
           preview.replaceChildren(el('p', 'cr-muted', 'Fetching…')); fetched = null;
           const answer = await ctx.call('input-preview', { courseId: course.id, source, ref: ref.value, ...(cantillation?.checked ? { cantillation: true } : {}) });
@@ -198,18 +200,23 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
     const report = async finished => {
       pause(); const seconds = Math.round(counted / 1000); counted = 0; resume();
       if (seconds < 3 && finished === undefined) return;
-      try { await ctx.call('input-progress', { readingId, seconds, ...(finished === undefined ? {} : { finished }) }); onChanged?.(); } catch { /* time is a convenience */ }
+      try { await ctx.call('input-progress', { readingId, seconds, ...(finished === undefined ? {} : { finished }) }); onChanged?.(); }
+      catch (cause) { if (finished !== undefined) throw cause; /* time alone is a convenience */ }
     };
 
     const STATUS = { new: 'New to you', learning: 'Learning', familiar: 'Familiar', known: 'Known' };
     const bare = text => text.replace(/^[\s.,;:!?"'«»“”()\[\]،؛؟־׃]+|[\s.,;:!?"'«»“”()\[\]،؛؟׃]+$/gu, '');
     let openPanel = null;
+    // What the learner switched on stays on when the text is redrawn after a change.
+    let view = lifetime(s), showMeaning = false, showReading = false, plain = false, listening = null;
+    const openLines = new Set();
     /** The word panel: what the word means, and what to do with it. Opens under the line it was tapped in. */
-    function wordPanel(row, span, word, segment, language) {
+    function wordPanel(row, span, word, segment, language, at) {
       openPanel?.close();
       const panel = el('div', 'cr-word-panel'), ps = lifetime(s);
-      const close = () => { ps.abort(); panel.remove(); span.classList.remove('cr-word-open'); if (openPanel?.panel === panel) openPanel = null; };
-      openPanel = { panel, close }; span.classList.add('cr-word-open'); row.append(panel);
+      const close = (refocus = false) => { ps.abort(); panel.remove(); span.classList.remove('cr-word-open'); span.setAttribute('aria-expanded', 'false'); if (openPanel?.panel === panel) openPanel = null; if (refocus) span.focus({ preventScroll: true }); };
+      openPanel = { panel, close }; span.classList.add('cr-word-open'); span.setAttribute('aria-expanded', 'true'); row.append(panel);
+      panel.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); close(true); } }, { signal: ps.signal });
       const head = el('div', 'cr-word-head'); panel.append(head);
       head.append(Object.assign(el('span', 'cr-word-term', bare(word.text)), { dir: 'auto' }), el('span', `cr-word-status cr-status-${word.status}`, word.marked ? 'Marked as known' : STATUS[word.status]));
       if (speech.enabled()) speech.playButton(head, kit, () => ({ text: bare(word.text), language }), ps.signal, { label: 'Play' });
@@ -230,7 +237,7 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
         if (!gloss) {
           const look = kit.button(actions, 'Look up', guard(async () => {
             look.update({ label: 'Looking up…', disabled: true });
-            try { await ctx.call('input-lookup', { readingId, words: [word.text] }); await reload(word.key); } finally { if (!ps.signal.aborted) look.update({ label: 'Look up', disabled: false }); }
+            try { await ctx.call('input-lookup', { readingId, words: [word.text] }); await reload(at); } finally { if (!ps.signal.aborted) look.update({ label: 'Look up', disabled: false }); }
           }), ps.signal, { title: 'Ask your planning model what this word means here (one model call)' });
         }
         kit.button(actions, 'Keep for review', guard(async () => {
@@ -240,21 +247,22 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
           onChanged?.(); await reload();
         }), ps.signal, { variant: 'default', title: 'Add it to your review list with this line as its example' });
         if (word.status === 'new') kit.button(actions, 'I know this', guard(async () => { await ctx.call('input-mark-known', { readingId, words: [word.text] }); onChanged?.(); await reload(); }), ps.signal, { title: 'Stop marking this word as new, in every text of this course. No review card is made.' });
-        else if (word.marked) kit.button(actions, 'Not known after all', guard(async () => { await ctx.call('input-mark-known', { readingId, words: [word.text], known: false }); onChanged?.(); await reload(word.key); }), ps.signal, { variant: 'ghost' });
+        else if (word.marked) kit.button(actions, 'Not known after all', guard(async () => { await ctx.call('input-mark-known', { readingId, words: [word.text], known: false }); onChanged?.(); await reload(at); }), ps.signal, { variant: 'ghost' });
       }
-      kit.button(actions, 'Close', close, ps.signal, { variant: 'ghost' });
+      kit.button(actions, 'Close', () => close(true), ps.signal, { variant: 'ghost' });
       panel.append(actions, problem);
       panel.querySelector('input')?.focus({ preventScroll: true });
     }
-    /** Read the text again after a change, keeping the place; `reopen` opens the panel of that word again. */
+    /** Read the text again after a change, keeping the place; `reopen` ([line, word]) opens that word's panel again. */
     async function reload(reopen) {
       const top = container.scrollTop, value = await ctx.call('input-open', { readingId });
       if (s.aborted) return;
-      openPanel = null; draw(value); container.scrollTop = top;
-      if (reopen) root.querySelector(`.cr-word[data-key="${CSS.escape(reopen)}"]`)?.click();
+      draw(value); container.scrollTop = top;
+      if (reopen) root.querySelector('.cr-reader-lines')?.children[reopen[0]]?.querySelectorAll('.cr-word')[reopen[1]]?.click();
     }
 
     function draw({ reading, coverage, meta, unglossed }) {
+      openPanel?.close(); view.abort(); view = lifetime(s); const vs = view.signal;
       root.replaceChildren();
       const language = reading.language || course.language || '';
       root.append(el('p', 'cr-muted', `${course.title} · ${SOURCE_NAME[reading.source] ?? reading.source}`), el('h2', 'cr-quiz-title', reading.title));
@@ -266,50 +274,56 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
       const legend = el('p', 'cr-muted cr-reader-legend'); root.append(legend);
       legend.append(el('span', 'cr-word-new', 'new'), ' ', el('span', 'cr-word-learning', 'learning'), ' ', el('span', 'cr-word-familiar', 'familiar'), ' · known words are left plain · tap a word for its meaning');
       const controls = el('div', 'cr-actions cr-reader-controls'); root.append(controls);
-      let showMeaning = false, showReading = false;
       const hasMeaning = reading.segments.some(x => x.meaning), hasReading = reading.segments.some(x => x.reading);
       const lines = el('div', 'cr-reader-lines'); root.append(lines);
       const sync = () => { lines.classList.toggle('cr-show-meaning', showMeaning); lines.classList.toggle('cr-show-reading', showReading); };
-      if (hasMeaning) { const b = kit.button(controls, 'Show all translations', () => { showMeaning = !showMeaning; b.update({ label: showMeaning ? 'Hide translations' : 'Show all translations' }); sync(); }, s); }
-      if (hasReading) { const b = kit.button(controls, 'Show pronunciation', () => { showReading = !showReading; b.update({ label: showReading ? 'Hide pronunciation' : 'Show pronunciation' }); sync(); }, s); }
-      let plain = false;
-      const marks = kit.button(controls, 'Hide colours', () => { plain = !plain; lines.classList.toggle('cr-plain', plain); marks.update({ label: plain ? 'Show colours' : 'Hide colours' }); }, s, { variant: 'ghost' });
+      if (hasMeaning) { const b = kit.button(controls, showMeaning ? 'Hide translations' : 'Show all translations', () => { showMeaning = !showMeaning; b.update({ label: showMeaning ? 'Hide translations' : 'Show all translations' }); sync(); }, vs); }
+      if (hasReading) { const b = kit.button(controls, showReading ? 'Hide pronunciation' : 'Show pronunciation', () => { showReading = !showReading; b.update({ label: showReading ? 'Hide pronunciation' : 'Show pronunciation' }); sync(); }, vs); }
+      lines.classList.toggle('cr-plain', plain);
+      const marks = kit.button(controls, plain ? 'Show colours' : 'Hide colours', () => { plain = !plain; lines.classList.toggle('cr-plain', plain); marks.update({ label: plain ? 'Show colours' : 'Hide colours' }); }, vs, { variant: 'ghost' });
       if (unglossed) {
         const look = kit.button(controls, `Look up ${unglossed} new word${unglossed === 1 ? '' : 's'}`, safe(async () => {
           look.update({ label: 'Looking up…', disabled: true });
-          try { await ctx.call('input-lookup', { readingId }); await reload(); } finally { if (!s.aborted) look.update({ label: `Look up ${unglossed} new word${unglossed === 1 ? '' : 's'}`, disabled: false }); }
-        }), s, { title: 'Ask your planning model for the meaning of every new word in this text (one model call, up to 60 words)' });
+          try { await ctx.call('input-lookup', { readingId }); await reload(); } finally { if (!vs.aborted) look.update({ label: `Look up ${unglossed} new word${unglossed === 1 ? '' : 's'}`, disabled: false }); }
+        }), vs, { title: 'Ask your planning model for the meaning of every new word in this text (one model call, up to 60 words)' });
       }
       // The whole text aloud, line by line: for hearing the same short text many times.
       if (speech.enabled()) {
-        let playing = null;
+        // One run at a time, across redraws: a redraw or another Play button ends it.
         const all = kit.button(controls, 'Listen to all', safe(async () => {
-          if (playing) { playing.stopped = true; speech.stop(); return; }
-          const run = playing = { stopped: false }, began = Date.now(); all.update({ label: 'Stop' });
+          if (listening) { listening.stopped = true; speech.stop(); return; }
+          const run = listening = { stopped: false }, began = Date.now(); all.update({ label: 'Stop' });
+          let whole = true;
           try {
             for (const [i, segment] of reading.segments.entries()) {
-              if (run.stopped || s.aborted) break;
+              if (run.stopped || vs.aborted) { whole = false; break; }
               const row = lines.children[i]; row?.classList.add('cr-line-playing'); row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-              try { await speech.speak(segment.target, language); } finally { row?.classList.remove('cr-line-playing'); }
+              let ended; try { ended = await speech.speak(segment.target, language); } finally { row?.classList.remove('cr-line-playing'); }
+              if (ended === false) { whole = false; break; }
             }
-            const whole = !run.stopped && !s.aborted;
+            whole = whole && !run.stopped && !vs.aborted;
             try { await ctx.call('input-progress', { readingId, seconds: 0, listenSeconds: Math.round((Date.now() - began) / 1000), ...(whole ? { listened: true } : {}) }); if (whole) { meta.listens = (meta.listens || 0) + 1; onChanged?.(); } } catch { /* counting is a convenience */ }
-          } finally { playing = null; if (!s.aborted) all.update({ label: 'Listen to all' }); }
-        }), s, { title: 'Play every line in turn' });
+          } finally { if (listening === run) listening = null; if (!vs.aborted) all.update({ label: 'Listen to all' }); }
+        }), vs, { title: 'Play every line in turn' });
+        vs.addEventListener('abort', () => { if (listening) { listening.stopped = true; speech.stop(); } }, { once: true });
       }
       if (reading.url) { const link = Object.assign(el('a', 'cr-link', 'Open the source'), { href: reading.url, target: '_blank', rel: 'noreferrer noopener' }); controls.append(link); }
 
-      for (const segment of reading.segments) {
-        const row = el('div', 'cr-reader-line'); lines.append(row);
+      for (const [lineIndex, segment] of reading.segments.entries()) {
+        const row = el('div', `cr-reader-line${openLines.has(lineIndex) ? ' cr-line-open' : ''}`); lines.append(row);
+        let wordIndex = 0;
         const head = el('div', 'cr-reader-head'); row.append(head);
         if (segment.ref || segment.speaker) head.append(el('span', 'cr-reader-ref', segment.speaker ?? segment.ref));
         const target = el('p', 'cr-reader-target'); target.dir = 'auto'; if (language) target.lang = language;
         (segment.words ?? [{ text: segment.target, known: true }]).forEach((word, i) => {
           if (i) target.append(' ');
           if (!word.key) { target.append(word.text); return; }
-          const span = el('span', `cr-word cr-word-${word.status}`, word.text); span.dataset.key = word.key;
+          const span = el('span', `cr-word cr-word-${word.status}`, word.text), at = [lineIndex, wordIndex++];
+          span.tabIndex = 0; span.setAttribute('role', 'button'); span.setAttribute('aria-expanded', 'false');
           span.title = word.item ? `${word.item.meaning}${word.item.reading ? ` (${word.item.reading})` : ''}` : word.gloss ? `${word.gloss.meaning}${word.gloss.reading ? ` (${word.gloss.reading})` : ''}` : STATUS[word.status];
-          span.addEventListener('click', () => { if (span.classList.contains('cr-word-open')) openPanel?.close(); else wordPanel(row, span, word, segment, language); }, { signal: s });
+          const toggle = () => { if (span.classList.contains('cr-word-open')) openPanel?.close(); else wordPanel(row, span, word, segment, language, at); };
+          span.addEventListener('click', toggle, { signal: vs });
+          span.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); } }, { signal: vs });
           target.append(span);
         });
         row.append(target);
@@ -317,10 +331,10 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
         if (segment.meaning) {
           const meaning = el('p', 'cr-reader-meaning', segment.meaning); row.append(meaning);
           const reveal = el('button', 'cr-reader-reveal', 'Translation'); reveal.type = 'button';
-          reveal.addEventListener('click', () => row.classList.toggle('cr-line-open'), { signal: s });
+          reveal.addEventListener('click', () => { if (row.classList.toggle('cr-line-open')) openLines.add(lineIndex); else openLines.delete(lineIndex); }, { signal: vs });
           head.append(reveal);
         }
-        if (speech.enabled()) speech.playButton(head, kit, () => ({ text: segment.target, language }), s, { label: 'Play' });
+        if (speech.enabled()) speech.playButton(head, kit, () => ({ text: segment.target, language }), vs, { label: 'Play' });
       }
 
       if (reading.newWords?.length) {
@@ -328,10 +342,10 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
         const list = el('ul', 'cr-targets'); root.append(list);
         for (const word of reading.newWords) { const item = el('li'); item.append(Object.assign(el('span', 'cr-input-target', word.term), { dir: 'auto' }), ` ${word.reading ? `(${word.reading}) ` : ''}— ${word.meaning}`); list.append(item); }
         const row = el('div', 'cr-actions'); root.append(row);
-        const all = kit.button(row, 'Keep all for review', safe(async () => {
+        kit.button(row, 'Keep all for review', safe(async () => {
           for (const word of reading.newWords) await ctx.call('add-item', { courseId: course.id, item: { kind: 'vocab', prompt: word.meaning, answer: word.term, fields: { term: word.term, meaning: word.meaning, ...(word.reading ? { reading: word.reading } : {}), ...(language ? { language } : {}) } } });
-          all.update({ label: 'Added', disabled: true }); onChanged?.();
-        }), s);
+          onChanged?.(); await reload();
+        }), vs);
       }
       if (reading.questions?.length) {
         root.append(el('h3', 'cr-subheading', 'Did you follow it?'));
@@ -343,20 +357,20 @@ export function openReader({ ctx, kit, speech, course, readingId, signal, onChan
       if (reading.attribution) root.append(el('p', 'cr-muted cr-reader-credit', reading.attribution));
       root.append(trouble);
       const foot = el('div', 'cr-actions'); root.append(foot);
-      const done = kit.button(foot, meta.finishedAt ? 'Read ✓ (mark as unread)' : 'I have read this', async () => {
+      const done = kit.button(foot, meta.finishedAt ? 'Read ✓ (mark as unread)' : 'I have read this', safe(async () => {
         const finished = !meta.finishedAt; await report(finished); reported = true; meta.finishedAt = finished ? Date.now() : null;
         done.update({ label: finished ? 'Read ✓ (mark as unread)' : 'I have read this' });
-      }, s, { variant: 'default' });
+      }), vs, { variant: 'default' });
       if (reading.source === 'sefaria' && reading.next) kit.button(foot, `Next: ${reading.next}`, safe(async () => {
         const { reading: next } = await ctx.call('input-preview', { courseId: course.id, source: 'sefaria', ref: reading.next });
         const saved = await ctx.call('input-save', { courseId: course.id, unitId: reading.unitId ?? null, reading: next });
         onChanged?.(); handle?.dispose(); openReader({ ctx, kit, speech, course, readingId: saved.readingId, signal, onChanged });
-      }), s);
+      }), vs);
       sync();
     }
 
     ctx.call('input-open', { readingId }).then(value => { if (!s.aborted) draw(value); }).catch(cause => { if (!s.aborted) root.replaceChildren(Object.assign(el('p', 'cr-error', message(cause)), { role: 'alert' })); });
-    return () => { if (!reported || counted || started) void report(); scope.abort(); root.remove(); };
+    return () => { if (!reported || counted || started) void report().catch(() => {}); scope.abort(); root.remove(); };
   } }, { signal });
   return handle;
 }

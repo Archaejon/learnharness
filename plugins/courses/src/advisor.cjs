@@ -5,7 +5,7 @@
 const domain = require('./domain.cjs');
 
 const fail = (message) => { throw new Error(message); };
-const untouched = (unit) => unit.lessons.every(l => l.status === 'todo') && !unit.quiz.attempts.length;
+const untouched = (unit) => !unit.lessons.some(domain.lessonTaken) && !unit.quiz.attempts.length;
 
 /** Everything the agent needs to reason about the course, with the ids its edits refer to. */
 function overview(state, c, now) {

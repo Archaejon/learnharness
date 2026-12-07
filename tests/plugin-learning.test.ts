@@ -3,7 +3,7 @@ import { it } from "node:test";
 import type { ChatStore, GraphStore } from "../src/core/ports.ts";
 import { createPluginLearningData } from "../src/server/plugin-learning.ts";
 
-it("plugin learning reader preserves native data and provides reads only", () => {
+it("plugin learning reader preserves native data and provides reads plus the session region", () => {
 	const record = { id: "chat_a", createdAt: "2026-01-01", updatedAt: "2026-01-01", messages: [{ role: "user", content: "Learner thought", timestamp: 1 }], title: "Source" };
 	const nodes = [{ id: "node", name: "Evidence", statement: "Evidence", aliases: [], createdAt: "2026-01-01", provenance: [{ chatId: "chat_a", messageId: "message_a" }] }];
 	const sources = [{ id: "source", filePath: "/notes.pdf" }];
@@ -28,5 +28,5 @@ it("plugin learning reader preserves native data and provides reads only", () =>
 	assert.deepEqual(graph.positions, { node: { x: 1, y: 2 } });
 	assert.throws(() => reader.getSession("../../auth"), /Invalid/);
 	assert.throws(() => reader.readGraphFile("../../auth.json" as never), /Unknown/);
-	assert.deepEqual(Object.keys(reader).sort(), ["directory", "getSession", "graph", "listSessions", "readGraphFile"]);
+	assert.deepEqual(Object.keys(reader).sort(), ["directory", "getSession", "graph", "listSessions", "readGraphFile", "setSessionRegion"]);
 });

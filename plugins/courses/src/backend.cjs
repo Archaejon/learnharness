@@ -5,6 +5,7 @@ const domain = require('./domain.cjs');
 const prompts = require('./prompts.cjs');
 const scheduler = require('./scheduler.cjs');
 const trainer = require('./trainer.cjs');
+const { batch } = require('./batch.cjs');
 const cloze = require('./cloze.cjs');
 const anki = require('./anki.cjs');
 const speech = require('./tts.cjs');
@@ -197,7 +198,7 @@ function activate(ctx) {
     alive();
     const before = domain.locateUnit(store.get(), unitId);
     if (job(before.unit, kind).status === busyStatus[kind]) return;
-    if (kind === 'plan' && before.unit.lessons.some(l => l.status !== 'todo')) fail('Lessons in this unit have already started, so it cannot be planned again.');
+    if (kind === 'plan' && before.unit.lessons.some(domain.lessonTaken)) fail('Lessons in this unit have already started, so it cannot be planned again.');
     if (kind === 'plan' && before.unit.mastered) fail('This unit is marked as already held. Include it in the course first.');
     if (kind === 'quiz' && !before.unit.lessons.some(l => l.status === 'done')) fail('Finish at least one lesson in this unit before generating its quiz.');
     const model = await resolveModel(store.get().settings);
@@ -615,7 +616,7 @@ function activate(ctx) {
   register('set-unit-mastered', input => {
     change(s => {
       const { unit } = domain.locateUnit(s, input.unitId);
-      if (unit.lessons.some(l => l.status !== 'todo')) fail('Lessons in this unit have already started.');
+      if (unit.lessons.some(domain.lessonTaken)) fail('Lessons in this unit have already started.');
       unit.mastered = input.mastered === true;
     });
     return view();
@@ -717,7 +718,7 @@ function activate(ctx) {
     const s = store.get(), { course: c, unit } = domain.locateUnit(s, input.unitId), now = Date.now();
     const order = new Map(unit.lessons.map((l, i) => [l.id, i]));
     const items = Object.values(s.items).filter(i => i.unitId === unit.id && !i.suspended && trainer.inKinds(i, input.cloze === true ? 'vocab' : input.kinds) && (input.cloze !== true || cloze.clozeable(i))).sort((a, b) => (order.get(a.lessonId) ?? 99) - (order.get(b.lessonId) ?? 99) || a.createdAt - b.createdAt);
-    return { courseTitle: c.title, unitTitle: unit.title, cards: items.map(item => trainer.buildCard(s, item, now, undefined, { cloze: input.cloze === true })) };
+    return { courseTitle: c.title, unitTitle: unit.title, cards: batch(s, () => items.map(item => trainer.buildCard(s, item, now, undefined, { cloze: input.cloze === true }))) };
   });
   register('next-card', async input => { const scope = scopeOf(input), tagging = scope?.kinds === 'concepts' ? false : !!(await wordBook?.autoTag(scope?.courseId ?? null)); const now = Date.now(), s = store.get(); return { ...trainer.nextCard(s, scope, now), statistics: trainer.statistics(s, scope, now), tagging }; });
   const rateReceipts = new Map(); // a retried rating must not be applied twice
@@ -746,6 +747,11 @@ function activate(ctx) {
         const content = domain.itemContent(input.item, 'Item', s.courses.find(c => c.id === item.courseId)?.language);
         item.kind = content.kind; item.prompt = content.prompt; item.answer = content.answer;
         if (content.fields) item.fields = content.fields; else delete item.fields;
+        // A lesson sentence keeps its numbered blocks only while the text still matches them.
+        if (item.sentence) {
+          const flat = (line) => domain.normalizeAnswer(String(line ?? '').replace(/\[([^\]]+)\]\d{1,2}/g, '$1'));
+          if (flat(item.sentence.target) !== domain.normalizeAnswer(item.fields?.term) || flat(item.sentence.meaning) !== domain.normalizeAnswer(item.fields?.meaning)) delete item.sentence;
+        }
       }
       if (input.suspended !== undefined) item.suspended = input.suspended === true;
     });
@@ -760,22 +766,27 @@ function activate(ctx) {
     });
     return view();
   });
+  /** Add imported rows to a course, leaving out words it already has (same spelling and nothing that sets them apart). */
+  function addRows(s, c, language, rows, label, now) {
+    const existing = new Map();
+    const hold = (item) => { const key = trainer.duplicateKey(item); if (!existing.has(key)) existing.set(key, []); existing.get(key).push(item); };
+    for (const item of Object.values(s.items)) if (item.courseId === c.id) hold(item);
+    let added = 0, skipped = 0;
+    for (const [index, row] of rows.entries()) {
+      const item = domain.newItem({ courseId: c.id, language }, row, `${label} ${index + 1}`, now + index);
+      if ((existing.get(trainer.duplicateKey(item)) ?? []).some(other => trainer.sameWord(other, item))) { skipped++; continue; }
+      hold(item); s.items[item.id] = item; added++;
+    }
+    c.updatedAt = now;
+    return { added, skipped };
+  }
   register('import-items', input => {
     const now = Date.now();
     return change(s => {
       const c = domain.course(s, input.courseId);
       const language = domain.languageTag(input.language, 'Language') || c.language;
       const { rows, problems } = trainer.parseImport(input.text, language);
-      const existing = new Set(Object.values(s.items).filter(i => i.courseId === c.id).map(trainer.duplicateKey));
-      let added = 0, skipped = 0;
-      for (const [index, row] of rows.entries()) {
-        const item = domain.newItem({ courseId: c.id, language }, row, `Entry ${index + 1}`, now + index);
-        const key = trainer.duplicateKey(item);
-        if (existing.has(key)) { skipped++; continue; }
-        existing.add(key); s.items[item.id] = item; added++;
-      }
-      c.updatedAt = now;
-      return { added, skipped, problems };
+      return { ...addRows(s, c, language, rows, 'Entry', now), problems };
     });
   });
   // An Anki package is previewed first (its notes are kept briefly under a token), then imported by that token.
@@ -787,16 +798,7 @@ function activate(ctx) {
       const c = domain.course(s, input.courseId);
       const language = domain.languageTag(input.language, 'Language') || c.language;
       const { rows, problems } = ankiPreviews.rows(input, language);
-      const existing = new Set(Object.values(s.items).filter(i => i.courseId === c.id).map(trainer.duplicateKey));
-      let added = 0, skipped = 0;
-      for (const [index, row] of rows.entries()) {
-        const item = domain.newItem({ courseId: c.id, language }, row, `Note ${index + 1}`, now + index);
-        const key = trainer.duplicateKey(item);
-        if (existing.has(key)) { skipped++; continue; }
-        existing.add(key); s.items[item.id] = item; added++;
-      }
-      c.updatedAt = now;
-      return { added, skipped, problems };
+      return { ...addRows(s, c, language, rows, 'Note', now), problems };
     });
   });
 

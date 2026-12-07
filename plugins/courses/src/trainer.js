@@ -41,7 +41,7 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
     let page = lifetime(s), current = null, revealed = false, keys = {};
     const showError = cause => { if (!s.aborted) error.textContent = cause ? message(cause) : ''; };
 
-    function render(state) {
+    function render(state, { quiet = false } = {}) {
       page.abort(); page = lifetime(s); stage.replaceChildren(); keys = {}; revealed = false; current = state.card;
       const ps = page.signal, c = state.counts;
       counts.textContent = practice ? (deck && state.card ? `${position + 1} of ${deck.length} · practice does not change your review schedule` : '') : state.total ? `${c.learning} learning · ${c.review} due · ${c.new} new` : '';
@@ -50,7 +50,10 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
       // for this card when it arrives, unless the learner has already started answering.
       if (state.tagging) {
         stage.append(el('p', 'cr-muted cr-trainer-tagging', 'Adding grammar tags (who, gender, number) to your words. Cards show them as soon as they are ready.'));
-        setTimeout(() => { if (ps.aborted || revealed || state.card.mode === 'cloze' || stage.querySelector('input.cr-typed')?.value || stage.querySelector('.cr-ask-open')) return; ctx.call('next-card', within).then(next => { if (!ps.aborted && !revealed && !stage.querySelector('input.cr-typed')?.value && !stage.querySelector('.cr-ask-open')) render(next); }).catch(() => {}); }, 4000);
+        // Only the same card with new text is swapped in, and only while nothing has been typed or opened.
+        const idle = () => !ps.aborted && !revealed && state.card.mode !== 'cloze' && !stage.querySelector('input.cr-typed')?.value && !stage.querySelector('.cr-ask-open');
+        const shown = card => JSON.stringify([card.front, card.back?.text, card.sentence]);
+        setTimeout(() => { if (!idle()) return; ctx.call('next-card', within).then(next => { if (idle() && next.card?.itemId === state.card.itemId && next.card.mode === state.card.mode && shown(next.card) !== shown(state.card)) render(next, { quiet: true }); }).catch(() => {}); }, 4000);
       }
       const card = state.card, box = el('div', 'cr-card'); stage.append(box);
       box.setAttribute('data-plugin-initial-focus', ''); box.tabIndex = -1;
@@ -83,19 +86,21 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
       const back = el('div', 'cr-card-back'); back.hidden = true; box.append(back);
       const controls = el('div', 'cr-actions cr-trainer-controls'); stage.append(controls);
       const revealButton = kit.button(controls, 'Show answer', () => reveal(), ps, { variant: 'default' });
-      controls.append(el('span', 'cr-muted cr-hint', gap ? (card.cloze.options.length ? '1–4 to choose · Space to show' : 'Enter') : input ? 'Enter' : 'Space'));
+      const keyHint = el('span', 'cr-muted cr-hint', input ? 'Enter' : 'Space'); controls.append(keyHint);
+      if (gap) { const tell = () => { keyHint.textContent = gap.input ? 'Enter' : '1–4 to choose · Space to show'; }; gap.onMode(tell); tell(); }
       mountAsk(stage, card.itemId, ps);
       const settings = getSettings?.();
-      if (frontAudio && settings?.tts?.autoplay !== false) void frontAudio.play();
+      if (frontAudio && !quiet && settings?.tts?.autoplay !== false) void frontAudio.play();
 
       function reveal() {
         if (revealed || ps.aborted) return;
         revealed = true; back.hidden = false; revealButton.slot.hidden = true; controls.replaceChildren();
+        // The button that was pressed is gone: keep focus in the card so the rating keys work.
+        if (!(input && root.ownerDocument.activeElement === input)) box.focus();
         let suggestion = null;
         if (gap) {
           const result = gap.finish();
-          box.focus(); // the chosen button is now disabled, and the rating keys need focus inside the card
-          if (result.given !== null) { suggestion = result.right ? 3 : 1; back.append(el('p', `cr-verdict ${result.right ? 'cr-right' : 'cr-wrong'}`, result.right ? '✓ Correct' : `✗ Not “${result.given}”: the missing word is “${card.cloze.answer.term}”`)); }
+          if (result.given !== null) { suggestion = result.right ? 3 : 1; back.append(Object.assign(el('p', `cr-verdict ${result.right ? 'cr-right' : 'cr-wrong'}`, result.right ? '✓ Correct' : `✗ Not “${result.given}”: the missing word is “${card.cloze.answer.term}”`), { role: 'status' })); }
         }
         if (input) {
           input.readOnly = true;
@@ -118,8 +123,8 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
         if (card.back.exampleAudio) { const row = el('div', 'cr-card-example-audio'); back.append(row); speech.playButton(row, kit, () => card.back.exampleAudio, ps, { label: 'Play example', showLabel: true }); }
         if (backAudio && card.mode !== 'listening' && settings?.tts?.autoplay !== false) void backAudio.play();
         if (practice) {
-          const nextButton = kit.button(controls, position + 1 < deck.length ? 'Next' : 'Finish', () => advance(), ps, { variant: 'default' });
-          controls.append(el('span', 'cr-muted cr-hint', 'Space')); void nextButton;
+          kit.button(controls, position + 1 < deck.length ? 'Next' : 'Finish', () => advance(), ps, { variant: 'default' });
+          controls.append(el('span', 'cr-muted cr-hint', 'Space'));
           keys[' '] = () => advance();
           return;
         }
@@ -213,10 +218,13 @@ export function openTrainer({ ctx, kit, speech, courseId, unitId, lessonId, kind
       closeButton.slot.setAttribute('data-plugin-initial-focus', '');
     }
     root.addEventListener('keydown', event => {
-      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+      // A held or bounced key must not pick a choice and then rate the card with the same press.
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target;
       // A typed answer that has been revealed is read-only: the rating keys work from there.
-      if (target instanceof HTMLElement && !(target instanceof HTMLInputElement && target.readOnly) && (target.matches('input, textarea, select, button') || target.isContentEditable)) return;
+      if (target instanceof HTMLElement && !(target instanceof HTMLInputElement && target.readOnly) && (target.matches('input, textarea, select') || target.isContentEditable)) return;
+      // On a button, Space and Enter press that button; the other keys still work.
+      if (target instanceof HTMLElement && target.matches('button') && (event.key === ' ' || event.key === 'Enter')) return;
       const action = keys[event.key];
       if (action) { event.preventDefault(); action(); }
     }, { signal: s });

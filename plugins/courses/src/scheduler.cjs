@@ -194,17 +194,6 @@ function preview(schedule, now = Date.now(), settings = {}) {
   return Object.fromEntries([1, 2, 3, 4].map((rating) => [rating, rate(schedule, rating, now, settings)]));
 }
 
-function chooseCue(cues, random = Math.random) {
-  if (!cues.length) return null;
-  const weight = (cue) => ({ 1: 4, 2: 3, 3: 2, 4: 1 }[cue.latestRating] ?? 3);
-  const total = cues.reduce((sum, cue) => sum + weight(cue), 0);
-  let target = random() * total;
-  for (const cue of cues) {
-    target -= weight(cue);
-    if (target < 0) return cue;
-  }
-  return cues[cues.length - 1];
-}
 
 function isDue(schedule, now = Date.now(), startHour = 4) {
   const today = studyDay(now, startHour);
@@ -221,4 +210,4 @@ function retrievability(schedule, now = Date.now()) {
   return clamp(Math.pow(1 + FACTOR * days / schedule.stability, DECAY), 0, 1);
 }
 
-module.exports = { createSchedule, rate, preview, chooseCue, studyDay, dayBounds, isDue, retrievability };
+module.exports = { createSchedule, rate, preview, studyDay, dayBounds, isDue, retrievability };

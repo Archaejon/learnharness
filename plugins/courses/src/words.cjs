@@ -7,6 +7,7 @@
 const { randomUUID } = require('node:crypto');
 const scheduler = require('./scheduler.cjs');
 const trainer = require('./trainer.cjs');
+const { batch } = require('./batch.cjs');
 
 const DAY = 86400000;
 const MAX_PER_LESSON = 60, MAX_SENTENCES = 30;
@@ -247,7 +248,7 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
       scope, courseTitle: c.title, language: c.language || null,
       lesson: lesson ? { id: lesson.id, title: lesson.title, status: lesson.status } : null,
       lessons: Object.fromEntries([...order].map(([id, value]) => [id, value])),
-      words: items.map(item => describe(s, item, now)), summary: summary(s, scope, now),
+      words: batch(s, () => items.map(item => describe(s, item, now))), summary: summary(s, scope, now),
       // The other half of the review (concepts beside words, or the reverse), so the page can point to it.
       other: scope.kinds ? (() => { const kinds = scope.kinds === 'vocab' ? 'concepts' : 'vocab', q = trainer.queue(s, { ...scope, kinds }, now); return { kinds, total: trainer.scopeItems(s, { ...scope, kinds }).length, waiting: q.ready.length + q.review.length + q.fresh.length }; })() : null,
       forms: { untagged: untagged(s, c.id).length, status: c.tagging?.status ?? null, error: c.tagging?.error ?? null, available: !!ctx.workers?.start && !!resolveModel },
@@ -267,8 +268,9 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
           const item = state.items[job.ids[entry.n - 1]]; if (!item || item.kind !== 'vocab' || !item.fields) continue;
           const form = String(entry.form ?? '').replace(/^\(|\)$/g, '').trim().slice(0, 80);
           if (form && !item.fields.form) item.fields.form = form;
-          item.formChecked = true;
         }
+        // Every word of the batch counts as looked at, tagged or not: a reply that skips words must not be asked again for ever.
+        for (const id of job.ids) { const item = state.items[id]; if (item?.kind === 'vocab') item.formChecked = true; }
         delete c.tagging;
       });
       if (task.status === 'succeeded') void autoTag(courseId); // more than one batch of words: carry on
@@ -329,10 +331,10 @@ function createWords({ ctx, store, change, register, domain, notify = () => {}, 
   // Go through a scope's items once, without touching the schedule.
   register('practice-cards', input => {
     const scope = scopeFor(input), s = store.get(), now = Date.now();
-    return { cards: trainer.scopeItems(s, scope).sort((a, b) => a.createdAt - b.createdAt).map(item => trainer.buildCard(s, item, now, undefined, { cloze: !!scope?.cloze })) };
+    return { cards: batch(s, () => trainer.scopeItems(s, scope).sort((a, b) => a.createdAt - b.createdAt).map(item => trainer.buildCard(s, item, now, undefined, { cloze: !!scope?.cloze }))) };
   });
 
-  return { collect, absorb, refresh, describe, summary, scopeFor, autoTag };
+  return { collect, absorb, autoTag };
 }
 
 module.exports = { createWords, wordsInRecord, sentencesInRecord, fenceWords, fenceSentence };

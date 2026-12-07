@@ -1585,6 +1585,10 @@ export interface PluginLearningData {
     readonly directory: string;
     listSessions(): ChatListItem[];
     getSession(id: string): ChatRecord | null;
+    setSessionRegion(id: string, region: {
+        id: string;
+        label: string;
+    } | null): void;
     graph(): GraphSnapshot;
     readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData[K];
 }
@@ -1597,6 +1601,7 @@ export interface PluginLearningData {
 - [directory](#pluginlearningdata-directory)
 - [listSessions](#pluginlearningdata-listsessions)
 - [getSession](#pluginlearningdata-getsession)
+- [setSessionRegion](#pluginlearningdata-setsessionregion)
 - [graph](#pluginlearningdata-graph)
 - [readGraphFile](#pluginlearningdata-readgraphfile)
 
@@ -1632,6 +1637,26 @@ getSession(id: string): ChatRecord | null;
 | `id` | `string` |
 
 **Returns:** `ChatRecord \| null`.
+
+### PluginLearningData setSessionRegion
+
+Put a session in a shared knowledge-graph region (sessions with the same
+region id draw as one region under its label), or pass null to give it its
+own region again. The only write this facade makes.
+
+```ts
+setSessionRegion(id: string, region: {
+    id: string;
+    label: string;
+} | null): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `id` | `string` |
+| `region` | `{         id: string;         label: string;     } \| null` |
+
+**Returns:** `void`.
 
 ### PluginLearningData graph
 

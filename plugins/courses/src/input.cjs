@@ -348,7 +348,7 @@ function createInput({ ctx, store, change, register, notify, alive, resolveModel
       return {
         text, key, status, known: status !== 'new',
         ...(item ? { item: { id: item.id, term: item.fields.term, meaning: item.fields.meaning ?? item.prompt, reading: item.fields.reading ?? null, form: item.fields.form ?? null, stage } } : {}),
-        ...(glossary[key] ? { gloss: glossary[key] } : {}),
+        ...(Object.hasOwn(glossary, key) ? { gloss: glossary[key] } : {}),
         ...(!item && parts.some(part => marked.has(part) || variants(part).some(v => marked.has(v))) ? { marked: true } : {}),
       };
     });
@@ -372,11 +372,11 @@ function createInput({ ctx, store, change, register, notify, alive, resolveModel
   register('input-lookup', async input => {
     const state = store.get(), m = meta(state, input.readingId), reading = load(m.id), known = ownWords(reading, heldWords(state, m.courseId));
     if (typeof ctx.inference?.complete !== 'function') fail('Looking words up needs a model, which this version of the app does not offer to plugins.');
-    const glossary = reading.glossary ?? {}, wanted = [], lines = new Map();
+    const glossary = reading.glossary ?? {}, wanted = [], lines = new Map(), found = {};
     const asked = Array.isArray(input.words) && input.words.length ? new Set(input.words.map(text => sources.tokens(text).join(' ')).filter(Boolean)) : null;
     for (const segment of reading.segments) for (const text of segment.target.split(/\s+/).filter(Boolean)) {
       const parts = sources.tokens(text), key = parts.join(' ');
-      if (!key || glossary[key] || lines.has(key)) continue;
+      if (!key || Object.hasOwn(glossary, key) || lines.has(key)) continue;
       if (asked ? !asked.has(key) : parts.every(part => sources.holds(part, known))) continue;
       if (wanted.length >= MAX_LOOKUP) break;
       wanted.push({ key, text: text.replace(/^[\s.,;:!?"'«»“”()\[\]،؛؟־׃]+|[\s.,;:!?"'«»“”()\[\]،؛؟׃]+$/gu, '') || text }); lines.set(key, segment.target);
@@ -393,12 +393,14 @@ function createInput({ ctx, store, change, register, notify, alive, resolveModel
     for (const entry of parsed.words) {
       const w = wanted[Number(entry?.n) - 1];
       if (!w || typeof entry.meaning !== 'string' || !entry.meaning.trim()) continue;
-      glossary[w.key] = { meaning: clip(entry.meaning, 120), ...(typeof entry.reading === 'string' && entry.reading.trim() ? { reading: clip(entry.reading, 80) } : {}), ...(typeof entry.base === 'string' && entry.base.trim() ? { base: clip(entry.base, 80) } : {}) };
+      found[w.key] = { meaning: clip(entry.meaning, 120), ...(typeof entry.reading === 'string' && entry.reading.trim() ? { reading: clip(entry.reading, 80) } : {}), ...(typeof entry.base === 'string' && entry.base.trim() ? { base: clip(entry.base, 80) } : {}) };
       added++;
     }
     if (!added) fail('The model gave no meanings. Try again.');
     meta(store.get(), m.id); // the text may have been deleted while the model was working
-    atomicWrite(file(m.id), JSON.stringify({ ...load(m.id), glossary }));
+    // Read again before writing: another look-up may have finished while this one waited for the model.
+    const latest = load(m.id);
+    atomicWrite(file(m.id), JSON.stringify({ ...latest, glossary: { ...(latest.glossary ?? {}), ...found } }));
     return { added, left: Math.max(0, wanted.length - added) };
   });
   register('input-progress', input => {

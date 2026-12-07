@@ -148,7 +148,9 @@ function newUnit(raw, label) {
     mastered: raw.mastered === true, plan: { status: 'none' }, lessons: [], quiz: emptyQuiz(), examChatIds: [],
   };
 }
-function started(c) { for (const { unit } of units(c)) if (unit.lessons.some(l => l.status !== 'todo') || unit.quiz.attempts.length) return true; return false; }
+/** A lesson that was ever opened: "Repeat lesson" puts it back to todo, but its history stays. */
+const lessonTaken = (l) => l.status !== 'todo' || !!l.session || (l.pastChatIds?.length ?? 0) > 0;
+function started(c) { for (const { unit } of units(c)) if (unit.lessons.some(lessonTaken) || unit.quiz.attempts.length) return true; return false; }
 /** Replace a course's outline. Allowed until the first lesson starts. */
 function applyOutline(c, raw, now) {
   if (started(c)) fail('This course has already started, so its outline is fixed. Record changes as notes in the next lesson instead.');
@@ -286,7 +288,8 @@ function lessonOpening(c, m, unit, lesson, pos) {
 // ── lesson tools ──────────────────────────────────────────────────────────
 function applyReviewLog(state, binding, raw, now, chatId) {
   const { lesson } = locateLesson(state, binding.lessonId);
-  const refs = lesson.session?.reviews ?? {};
+  if (!lesson.session || lesson.session.chatId !== chatId) fail('This session is no longer the active session for its lesson.');
+  const refs = lesson.session.reviews ?? {};
   const results = list(raw?.results, 'results', 1, 30);
   const seen = new Set();
   const applied = [];
@@ -495,7 +498,7 @@ function sessionDigest(record, maxChars = 24000) {
 module.exports = {
   SUBJECTS, ITEM_KINDS, OUTCOMES, RATINGS, FIELD_KEYS, QUESTION_TYPES,
   newId, text, list, newUnit, course, units, locateUnit, locateLesson, position,
-  lessonSettled, quizPassed, unitStatus, nextAction, progress, started,
+  lessonSettled, quizPassed, unitStatus, nextAction, progress, started, lessonTaken,
   lessonReviewSettings, courseItems, dueItems, rateItem, newItem, itemContent, languageTag,
   emptyQuiz, applyOutline, validateOutline, newLesson, validateUnitPlan, applyUnitPlan,
   buildLessonBrief, lessonOpening, completedBefore, applyReviewLog, applyLessonComplete,

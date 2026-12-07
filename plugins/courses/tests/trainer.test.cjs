@@ -314,3 +314,36 @@ test('cloze: a sentence with one word missing, choices from the same course, and
   const practice = await host.call('practice-cards', { courseId: course.id, cloze: true });
   assert.equal(practice.cards.length, 1); assert.ok(practice.cards.every(c => c.mode === 'cloze'));
 });
+
+test('review fixes: a tagging reply that skips words is not asked again, imports keep same-spelt words apart, gaps respect word edges', async t => {
+  const cloze = require('../src/cloze.cjs');
+  const { host, course } = await list(t);
+  await host.call('import-items', { courseId: course.id, text: 'את\tyou (to a woman)\tat\nאת\t(object marker)\tet\nאת\tyou (to a woman)\tat' });
+  assert.equal((await host.call('list-items', { courseId: course.id })).length, 2, 'same spelling, different word: both kept; the true repeat is left out');
+  await host.call('next-card', { courseId: course.id, kinds: 'vocab' });
+  await new Promise(resolve => setImmediate(resolve));
+  const task = host.pendingTask('tag-words-v1'); assert.ok(task);
+  await host.finish(task.id, 'succeeded', { forms: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(host.tasks.size, 1, 'an empty reply does not start the same batch again');
+  assert.equal((await host.call('next-card', { courseId: course.id, kinds: 'vocab' })).tagging, false);
+
+  const gap = (term, example) => { const [c] = cloze.candidates({ kind: 'vocab', fields: { term, example } }); return c ? `${example.slice(0, c.at)}_${example.slice(c.at + c.term.length)}` : null; };
+  assert.equal(gap('a', 'I have a cat'), 'I have _ cat');
+  assert.equal(gap('في', 'شفت فيلم في البيت'), 'شفت فيلم _ البيت');
+  assert.equal(gap('בית', 'הבית גדול'), 'ה_ גדול');
+  assert.equal(gap('cat', 'two cats'), 'two _s');
+  assert.equal(gap('cat', 'the bobcat ran'), null);
+  assert.equal(gap('في', 'شفت فيلم'), null);
+  // A block written in two places cannot be one gap.
+  assert.deepEqual(cloze.candidates({ kind: 'vocab', fields: {}, sentence: { target: '[ma]1 [baddi]2 [sh]1 [shi]3' } }).map(c => c.term), ['baddi', 'shi']);
+});
+
+test('review fixes: a repeated lesson still counts as taken, so its unit is not planned over', () => {
+  const domain = require('../src/domain.cjs');
+  assert.equal(domain.lessonTaken({ status: 'todo', session: null, pastChatIds: [] }), false);
+  assert.equal(domain.lessonTaken({ status: 'todo', session: null, pastChatIds: ['chat_old'] }), true, '"Repeat lesson" puts the status back, not the history');
+  assert.equal(domain.lessonTaken({ status: 'done', session: null, pastChatIds: [] }), true);
+  const unit = { lessons: [{ status: 'todo', session: null, pastChatIds: ['chat_old'] }], quiz: { attempts: [] } };
+  assert.equal(domain.started({ modules: [{ units: [unit] }] }), true);
+});

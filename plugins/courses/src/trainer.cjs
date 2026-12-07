@@ -3,6 +3,7 @@
 // a self-rating moves its schedule. Pure logic over the plugin state.
 const scheduler = require('./scheduler.cjs');
 const { normalizeAnswer } = require('./answers.cjs');
+const { shared } = require('./batch.cjs');
 const cloze = require('./cloze.cjs');
 
 const LEARN_AHEAD = 20 * 60000; // show a pending learning step up to 20 minutes early when nothing else is left
@@ -62,8 +63,15 @@ function rivals(state, item) {
   if (item.kind !== 'vocab' || !item.fields?.term) return [];
   const key = normalizeAnswer(formOf(item).meaning);
   if (!key) return [];
-  return Object.values(state.items ?? {}).filter(other => other.id !== item.id && other.courseId === item.courseId && other.kind === 'vocab' && other.fields?.term
-    && !sameWord(other, item) && normalizeAnswer(formOf(other).meaning) === key);
+  const byMeaning = shared(state, `meanings:${item.courseId}`, () => {
+    const index = new Map();
+    for (const other of Object.values(state.items ?? {})) {
+      if (other.courseId !== item.courseId || other.kind !== 'vocab' || !other.fields?.term) continue;
+      const k = normalizeAnswer(formOf(other).meaning); if (!index.has(k)) index.set(k, []); index.get(k).push(other);
+    }
+    return index;
+  });
+  return (byMeaning.get(key) ?? []).filter(other => other.id !== item.id && !sameWord(other, item));
 }
 /** True when nothing on the card tells this word apart from another with the same meaning. */
 function ambiguous(state, item) {

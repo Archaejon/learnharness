@@ -77,8 +77,8 @@ export function activate(ctx) {
     else await launch(opened.start, chatId => ctx.call('bind-intake', { courseId, chatId }));
   }
   /** The course chat: talk about the course and have it changed. One per course; it is reopened if it exists. */
-  async function openCourseChat(courseId, request) {
-    const opened = await ctx.call('open-course-chat', { courseId, ...(request ? { request } : {}) });
+  async function openCourseChat(courseId) {
+    const opened = await ctx.call('open-course-chat', { courseId });
     if (opened.chatId) ctx.app.openSession(opened.chatId);
     else await launch(opened.start, chatId => ctx.call('bind-course-chat', { courseId, chatId }));
   }
@@ -451,7 +451,7 @@ export function activate(ctx) {
       if (courses.length > 1) {
         const tabs = el('div', 'cr-tabs'); tabs.setAttribute('role', 'tablist'); list.append(tabs);
         for (const course of courses) {
-          const tab = el('button', `cr-tab${course === current ? ' cr-tab-active' : ''}`, course.title); tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(course === current));
+          const tab = el('button', `cr-tab${course === current ? ' cr-tab-on' : ''}`, course.title); tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(course === current));
           if (course.review.due) tab.append(el('span', 'cr-tab-due', String(course.review.due)));
           tab.addEventListener('click', () => focus(course.id), { signal: rs });
           tabs.append(tab);
