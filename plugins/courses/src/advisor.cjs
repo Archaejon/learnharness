@@ -9,7 +9,7 @@ const untouched = (unit) => !unit.lessons.some(domain.lessonTaken) && !unit.quiz
 
 /** Everything the agent needs to reason about the course, with the ids its edits refer to. */
 function overview(state, c, now) {
-  const lines = [`# ${c.title}`, `Subject kind: ${c.subject}${c.language ? ` · language ${c.language}` : ''}${c.level ? ` · level ${c.level}` : ''}`, `Goal: ${c.goal}`, '', '## Learner profile', c.profile || '(none)', '', '## Teaching notes (standing advice for every lesson)', c.teachingNotes || '(none)'];
+  const lines = [`# ${c.title}`, `Subject kind: ${c.subject}${c.language ? ` · language ${c.language}` : ''}${c.level ? ` · level ${c.level}` : ''}`, `Goal: ${c.goal}`, '', ...((c.materials ?? []).length ? ['## Course materials (the learner\'s own files; lessons read them by path)', domain.materialLines(c), ''] : []), '## Learner profile', c.profile || '(none)', '', '## Teaching notes (standing advice for every lesson)', c.teachingNotes || '(none)'];
   const notes = (c.notes ?? []).slice(-8);
   if (notes.length) lines.push('', '## Recent notes for the planner', ...notes.map(n => `- ${n.text}`));
   lines.push('', '## Outline');

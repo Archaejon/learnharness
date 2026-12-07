@@ -7,6 +7,7 @@ import { openUnitReview } from './unit-review.js';
 import { openInput } from './reader.js';
 import { createSpeech, registerSayBlock } from './speech.js';
 import { registerSentenceBlock } from './sentence.js';
+import { materialsField } from './materials.js';
 
 /** The three review sittings: what the learner sees them called, what each asks, and the name of its list. */
 const SITTINGS = [
@@ -98,8 +99,8 @@ export function activate(ctx) {
     const opened = await ctx.call('open-exam', { unitId });
     await launch(opened.start, chatId => ctx.call('bind-exam', { unitId, chatId }));
   }
-  async function createCourse(goal, sourceChatId) {
-    const created = await ctx.call('create-course', { goal, ...(sourceChatId ? { sourceChatId } : {}) });
+  async function createCourse(goal, sourceChatId, materials = []) {
+    const created = await ctx.call('create-course', { goal, materials, ...(sourceChatId ? { sourceChatId } : {}) });
     void refresh();
     await launch(created, chatId => ctx.call('bind-intake', { courseId: created.courseId, chatId }));
   }
@@ -140,6 +141,7 @@ export function activate(ctx) {
         const goal = kit.field(body, 'What do you want to learn?', '', 'textarea');
         goal.placeholder = 'For example: hold everyday conversations in Damascene Arabic. I finished two units of an app course and can read the script.';
         goal.setAttribute('data-plugin-initial-focus', ''); goal.dir = 'auto';
+        const materials = materialsField(body, { kit, signal: ds });
         const source = kit.field(body, 'Build on an earlier session (optional)', '', 'select');
         source.append(Object.assign(el('option', '', 'Start fresh'), { value: '' }));
         ctx.call('list-sessions').then(sessions => {
@@ -150,15 +152,15 @@ export function activate(ctx) {
         // With a session chosen, the course can be designed from its record alone.
         const convert = kit.button(actions, 'Convert without assessment', run(async () => {
           if (!source.value) throw new Error('Choose the session to convert first.');
-          const result = await ctx.call('convert-session', { sourceChatId: source.value, goal: goal.value });
+          const result = await ctx.call('convert-session', { sourceChatId: source.value, goal: goal.value, materials: materials.get() });
           publish(result.state); setFocused(result.courseId); focusedCourse = result.courseId; close(); if (snapshot) draw(snapshot);
         }), ds);
         const syncConvert = () => { convert.slot.hidden = !source.value; };
         source.addEventListener('change', syncConvert, { signal: ds }); syncConvert();
-        body.append(el('p', 'cr-muted', 'Convert without assessment designs the outline in the background from what the session already shows; the goal above is then optional.'));
+        body.append(el('p', 'cr-muted', 'Convert without assessment designs the outline in the background from what the session already shows; the goal above is then optional. It cannot open your course materials while it designs the outline (the lessons still use them), so with materials Start gives the better outline.'));
         kit.button(actions, 'Start', run(async () => {
           if (!goal.value.trim()) throw new Error('Say what you want to learn first.');
-          await createCourse(goal.value, source.value || null);
+          await createCourse(goal.value, source.value || null, materials.get());
         }), ds, { variant: 'default' });
       });
     }
@@ -173,6 +175,13 @@ export function activate(ctx) {
         body.append(el('p', '', `Delete “${course.title}”? Its outline, lesson records, quiz results and ${course.review.total} review items are removed. This cannot be undone.`));
         body.append(el('p', 'cr-muted', 'The sessions themselves and your knowledge graph are not deleted.'));
         kit.button(actions, 'Delete course', run(async () => { await mutate('delete-course', { courseId: course.id }); close(); }), ds, { variant: 'destructive' });
+      });
+    }
+    function materialsDialog(course) {
+      kit.dialog('Course materials', signal, ({ root: body, actions, signal: ds, run, close }) => {
+        const materials = materialsField(body, { kit, signal: ds, initial: course.materials ?? [], label: 'Files and folders this course follows',
+          hint: 'They stay where they are on this computer. Lessons started from now on are given this list and open the part they need. Lessons already started, and an outline already designed, are not changed: to rework the outline around new materials, use “Change this course…”.' });
+        kit.button(actions, 'Save', run(async () => { await mutate('update-course', { courseId: course.id, materials: materials.get() }); close(); }), ds, { variant: 'default' });
       });
     }
     function profileDialog(course) {
@@ -228,6 +237,7 @@ export function activate(ctx) {
     if (pendingCommand) { const command = pendingCommand; pendingCommand = null; queueMicrotask(() => { if (!signal.aborted) onCommand(command); }); }
     const courseMenu = (course, anchor, rs) => kit.menu(anchor, [
       { key: 'rename', label: 'Rename…', onSelect: () => renameDialog(course) },
+      { key: 'materials', label: (course.materials ?? []).length ? `Course materials (${course.materials.length})…` : 'Add course materials…', onSelect: () => materialsDialog(course) },
       course.status !== 'intake' ? { key: 'items', label: 'Review items…', onSelect: () => browse(course) } : null,
       course.status === 'active' ? { key: 'chat', label: course.courseChatId ? 'Open the course chat' : 'Change this course…', onSelect: guarded(() => openCourseChat(course.id)) } : null,
       course.profile ? { key: 'profile', label: 'View learner profile', onSelect: () => profileDialog(course) } : null,

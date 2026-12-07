@@ -75,6 +75,7 @@ function planPrompt(state, unitId) {
     `# Course: ${c.title}`, `Goal: ${c.goal}`, `Subject kind: ${c.subject}`,
     `## Learner profile\n${c.profile}`,
     ...(c.teachingNotes ? [`## Teaching notes\n${c.teachingNotes}`] : []),
+    ...((c.materials ?? []).length ? [`## Course materials the learner provided\nYou cannot open these files here; each lesson's teacher can, and will teach from the part that fits. Where the learner profile or a unit summary says which chapter, section or pages a unit draws on, plan the lessons to follow that part in its order and name it in each lesson's approach.\n${domain.materialLines(c)}`] : []),
     `## Outline\n${outlineLines(c, unit.id)}`,
     `# Unit to plan: ${pos.moduleIndex}.${pos.unitIndex} ${unit.title} (module “${m.title}”)`,
     ...(unit.summary ? [unit.summary] : []),
@@ -284,6 +285,10 @@ function activate(ctx) {
       observers.get(taskId)?.(); observers.delete(taskId);
     }).catch(error => { if (!disposed && !ctx.signal.aborted) console.error('[courses] worker wait failed:', error); });
   }
+  // Background workers cannot open files; they are told the materials exist and what the profile says of them.
+  function materialsForWorker(c) {
+    return (c.materials ?? []).length ? `\n\n## Course materials the learner provided\nYou cannot open these files here. The lessons can: each lesson's teacher is given the paths and reads the part it needs. Use the names as a hint to scope and order, and do not invent their contents.\n${domain.materialLines(c)}` : '';
+  }
   async function startDesign(courseId) {
     alive();
     const model = await resolveModel(store.get().settings);
@@ -293,7 +298,7 @@ function activate(ctx) {
     if (!c.intakeDigest) fail('This course was not started from an earlier session.');
     if (c.design?.status === 'designing') return;
     const requestId = randomUUID();
-    const prompt = `${c.statedGoal ? `## The learner's stated goal for the course\n${c.statedGoal}\n\n` : ''}## The earlier session\n${c.intakeDigest}`;
+    const prompt = `${c.statedGoal ? `## The learner's stated goal for the course\n${c.statedGoal}\n\n` : ''}## The earlier session\n${c.intakeDigest}${materialsForWorker(c)}`;
     change(s => { domain.course(s, courseId).design = { status: 'designing', requestId, startedAt: Date.now() }; });
     try {
       const task = ctx.workers.start('design-course-v1', { requestId, input: { courseId }, prompt, model, purpose: 'background', maxTurns: 6, timeoutMs: 900000, options: { timeoutMs: 420000 } });
@@ -472,7 +477,7 @@ function activate(ctx) {
       if (c.advisorChatId && !chatMissing) sessions[c.advisorChatId] = { type: 'advisor', courseId: c.id };
       return {
         id: c.id, title: c.title, goal: c.goal, subject: c.subject, status: c.status, archived: !!c.archived, createdAt: c.createdAt, updatedAt: c.updatedAt,
-        intakeChatId: intakeMissing ? null : c.intakeChatId, courseChatId: chatMissing ? null : c.advisorChatId ?? null, sourceTitle: c.sourceTitle ?? null,
+        intakeChatId: intakeMissing ? null : c.intakeChatId, courseChatId: chatMissing ? null : c.advisorChatId ?? null, sourceTitle: c.sourceTitle ?? null, materials: c.materials ?? [],
         design: c.design ? { status: c.design.status, error: c.design.error ?? null, activity: activity(c.design.taskId) ?? null } : null, profile: c.profile, teachingNotes: c.teachingNotes,
         progress: domain.progress(c), next, modules,
         language: c.language || null, level: c.level ?? null, input: inputTotals(s, c.id),
@@ -515,6 +520,7 @@ function activate(ctx) {
   // Creating a course: the record first, then a native intake session bound to it.
   register('create-course', input => {
     const goal = domain.text(input.goal, 'What you want to learn', 4000);
+    const materials = domain.materials(input.materials);
     let digest = null, sourceTitle = null;
     if (input.sourceChatId !== undefined && input.sourceChatId !== null && input.sourceChatId !== '') {
       const record = session(input.sourceChatId);
@@ -524,7 +530,7 @@ function activate(ctx) {
     const created = change(s => {
       const c = {
         id: domain.newId('c'), title: domain.clip(goal, 60), goal, subject: 'general', status: 'intake', createdAt: now, updatedAt: now,
-        intakeChatId: null, intakeDigest: digest, sourceChatId: digest ? input.sourceChatId : null, sourceTitle, profile: '', teachingNotes: '', notes: [], modules: [],
+        intakeChatId: null, intakeDigest: digest, sourceChatId: digest ? input.sourceChatId : null, sourceTitle, materials, profile: '', teachingNotes: '', notes: [], modules: [],
       };
       s.courses.push(c);
       return c;
@@ -538,12 +544,13 @@ function activate(ctx) {
     const record = session(input.sourceChatId);
     const digest = domain.sessionDigest(record);
     if (!digest) fail('That session has nothing in it to build a course from.');
+    const materials = domain.materials(input.materials);
     const stated = input.goal === undefined || input.goal === null || String(input.goal).trim() === '' ? null : domain.text(input.goal, 'Goal', 4000);
     const now = Date.now();
     const created = change(s => {
       const c = {
         id: domain.newId('c'), title: domain.clip(record.title, 60), goal: stated ?? `Continue “${domain.clip(record.title, 80)}” as a course.`, statedGoal: stated, subject: 'general', status: 'intake', createdAt: now, updatedAt: now,
-        intakeChatId: null, intakeDigest: digest, sourceChatId: input.sourceChatId, sourceTitle: record.title, profile: '', teachingNotes: '', notes: [], modules: [],
+        intakeChatId: null, intakeDigest: digest, sourceChatId: input.sourceChatId, sourceTitle: record.title, materials, profile: '', teachingNotes: '', notes: [], modules: [],
       };
       s.courses.push(c);
       return c;
@@ -555,7 +562,7 @@ function activate(ctx) {
   function intakeOpening(c) {
     return {
       title: `Course setup: ${domain.clip(c.goal, 36)}`,
-      prompt: `I want to set up a course.\n\n${c.goal}${c.sourceTitle ? `\n\nBuild it on my earlier session “${c.sourceTitle}”.` : ''}`,
+      prompt: `I want to set up a course.\n\n${c.goal}${c.sourceTitle ? `\n\nBuild it on my earlier session “${c.sourceTitle}”.` : ''}${(c.materials ?? []).length ? `\n\nThese are my course materials. Please build the course on them:\n${domain.materialLines(c)}` : ''}`,
     };
   }
   register('open-intake', input => {
@@ -678,6 +685,7 @@ function activate(ctx) {
       const c = domain.course(s, input.courseId);
       if (input.title !== undefined) c.title = domain.text(input.title, 'Title', 120);
       if (input.archived !== undefined) c.archived = input.archived === true;
+      if (input.materials !== undefined) c.materials = domain.materials(input.materials);
       c.updatedAt = Date.now();
     });
     return view();

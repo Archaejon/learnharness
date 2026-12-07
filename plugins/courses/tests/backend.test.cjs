@@ -385,3 +385,48 @@ test('the course chat: a session tied to the course whose agent reads and change
   const dual = c.modules[0].units[1];
   assert.equal(dual.plan.status === 'none' || dual.plan.status === 'planning' || dual.lessons.length === 0, true);
 });
+
+test('course materials: validated paths reach the setup session, the plan and every lesson', async t => {
+  const host = fakeHost(t); activate(host.ctx);
+  await assert.rejects(host.call('create-course', { goal: 'Calculus', materials: ['notes.pdf'] }), /not a full path/);
+  await assert.rejects(host.call('create-course', { goal: 'Calculus', materials: 'notes' }), /list of file paths/);
+  assert.deepEqual((await host.call('get-state')).courses, [], 'a refused list creates nothing');
+
+  const materials = ['/home/me/Calculus/Stewart ch3.pdf', ' ~/notes/ ', '/home/me/Calculus/Stewart ch3.pdf', '/tmp/odd`name.md'];
+  const created = await host.call('create-course', { goal: 'Calculus', materials });
+  assert.match(created.prompt, /These are my course materials[\s\S]*- `\/home\/me\/Calculus\/Stewart ch3\.pdf`\n- `~\/notes\/` \(folder\)\n- ``\/tmp\/odd`name\.md``/);
+  host.sessions.push({ id: 'chat_intake', title: created.title });
+  await host.call('bind-intake', { courseId: created.courseId, chatId: 'chat_intake' });
+  let state = await host.call('get-state');
+  assert.deepEqual(state.courses[0].materials, ['/home/me/Calculus/Stewart ch3.pdf', '~/notes/', '/tmp/odd`name.md'], 'trimmed, without duplicates');
+  assert.match(host.instructionsFor('chat_intake', 'prober')[0], /Do not ask what materials they have[\s\S]*`~\/notes\/` \(folder\)/);
+  assert.match(host.instructionsFor('chat_intake', 'teacher')[0], /`\/home\/me\/Calculus\/Stewart ch3\.pdf`[\s\S]*list every material with its full path/);
+
+  await host.tool('chat_intake', 'teacher', 'course_save_outline', outline());
+  await tick();
+  const task = host.pendingTask('plan-unit-v1');
+  assert.match(task.prompt, /Course materials the learner provided\nYou cannot open these files here[\s\S]*Stewart ch3\.pdf/);
+  await host.finish(task.id, 'succeeded', unitPlan());
+  state = await host.call('get-state');
+  const lesson = state.courses[0].modules[0].units[0].lessons[0];
+  await startLesson(host, lesson.id, 'chat_lesson');
+  assert.match(host.instructionsFor('chat_lesson', 'teacher')[0], /Course materials \(the learner's own files\)[\s\S]*teach from it[\s\S]*`\/home\/me\/Calculus\/Stewart ch3\.pdf`/);
+
+  // The list can be changed later. A lesson already started keeps the brief it was given.
+  state = await host.call('update-course', { courseId: created.courseId, materials: ['/home/me/Calculus/'] });
+  assert.deepEqual(state.courses[0].materials, ['/home/me/Calculus/']);
+  assert.match(host.instructionsFor('chat_lesson', 'teacher')[0], /Stewart ch3/);
+  state = await host.call('update-course', { courseId: created.courseId, materials: [] });
+  assert.deepEqual(state.courses[0].materials, []);
+  await assert.rejects(host.call('update-course', { courseId: created.courseId, materials: Array.from({ length: 31 }, (_, i) => `/a/${i}`) }), /at most 30/);
+});
+
+test('course materials on a converted session: the designer is told it cannot open them', async t => {
+  const host = fakeHost(t); activate(host.ctx);
+  const record = host.sessions.find(s => s.messages?.length) ?? null;
+  if (!record) host.sessions.push({ id: 'chat_old', title: 'Old session', kind: 'teaching', messageCount: 2, createdAt: '2026-01-01T00:00:00Z', messages: [{ role: 'user', content: 'Teach me limits' }, { role: 'assistant', content: 'A limit is…' }] });
+  const id = record?.id ?? 'chat_old';
+  const result = await host.call('convert-session', { sourceChatId: id, materials: ['/home/me/limits.pdf'] });
+  assert.deepEqual(result.state.courses[0].materials, ['/home/me/limits.pdf']);
+  assert.match(host.pendingTask('design-course-v1').prompt, /You cannot open these files here[\s\S]*`\/home\/me\/limits\.pdf`/);
+});

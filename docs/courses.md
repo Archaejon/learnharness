@@ -91,6 +91,16 @@ The **lesson brief** (course goal, learner profile, outline with position, this 
 
 Subject style is one of `language`, `text-study`, `maths-science` or `general`, chosen at intake. It only selects a paragraph of teaching advice and the kinds of review item to record; see `plugins/courses/src/prompts.cjs`, which holds every instruction and tool schema.
 
+## Course materials: your own files
+
+The New course dialog has a **Course materials** section. Add files (textbook chapters, notes, slides, a syllabus, past papers) or whole folders: with the buttons, by dragging them in, or by pasting a full path. Up to 30 entries; add a folder in place of many files.
+
+- Nothing is copied or uploaded. The course keeps the paths (`course.materials`), and sessions open the files where they are, with the host's own `read`, `pdf`, `ls`, `find` and `grep` tools. The host's File access settings apply. A file that is moved or renamed can no longer be opened; the lesson says so and carries on.
+- **Setup session.** The paths are in the opening message, so they show as file chips. The assessment looks through the materials before asking anything and does not ask what materials you have. The outline follows their structure, and the learner profile records each material with a map of what it covers.
+- **Lessons.** Each lesson's brief lists the materials. The teacher opens the part that covers the lesson's targets and teaches from it, keeping its terms, notation and order.
+- **Background work** (unit planning, and the outline of "Convert without assessment") cannot open files. It is told the materials exist and relies on the map in the learner profile. With materials, Start gives a better outline than Convert.
+- **Changing the list later:** course menu → Course materials. Lessons started afterwards get the new list. The outline is not reworked; ask for that in the course chat.
+
 ## Music courses
 
 `music` is a course subject with its own teaching style (`SUBJECT_STYLE.music` in `prompts.cjs`): sound first, one loopable idea per block, listen → find → play in time → vary → recall, theory as the explanation of something just played, a practice plan at the end of each lesson, and self-rated attempts because the teacher cannot hear the learner. It relies on the Rich code blocks plugin's music blocks (`abc` with tab, tempo and a player, `abc hidden` for ear training, `fretboard` for chords and positions), which the learner switches on under Settings → Core plugins → Rich code blocks → Musical notation. Review items are `skill` (play from memory, with a block as the answer), `concept`, `pattern` and `fact`.

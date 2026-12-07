@@ -81,8 +81,18 @@ test('new course → intake session → outline → planned unit → lesson → 
   await f.click('Start', f.dialog());
   assert.match(f.dialog().querySelector('[role=alert]').textContent, /Say what you want to learn first/);
   goal.value = 'Hold everyday conversations in Damascene Arabic';
+  // Course materials: pasted paths are listed, a relative one is refused, one can be removed again.
+  const pathBox = f.dialog().querySelector('.cr-materials-typed input');
+  pathBox.value = 'notes.pdf'; await f.click('Add', f.dialog());
+  assert.match(f.dialog().querySelector('.cr-materials-note').textContent, /not a full path/);
+  pathBox.value = '/home/me/arabic/book.pdf\n~/arabic/audio/'; await f.click('Add', f.dialog());
+  assert.deepEqual([...f.dialog().querySelectorAll('.cr-material-name')].map(x => x.textContent), ['book.pdf', 'audio (folder)']);
+  pathBox.value = '/home/me/arabic/extra.txt'; await f.click('Add', f.dialog());
+  f.dialog().querySelector('[aria-label="Remove extra.txt"]').click();
+  pathBox.value = '/home/me/arabic/list.csv'; // still in the box when Start is pressed
   await f.click('Start', f.dialog());
   assert.equal(f.started.length, 1);
+  assert.match(f.started[0].prompt, /These are my course materials[\s\S]*`\/home\/me\/arabic\/book\.pdf`\n- `~\/arabic\/audio\/` \(folder\)\n- `\/home\/me\/arabic\/list\.csv`$/);
   assert.match(f.started[0].prompt, /I want to set up a course\.\n\nHold everyday conversations/);
   assert.deepEqual(f.opened, [f.started[0].id]);
   assert.equal(f.host.instructionsFor(f.started[0].id, 'prober').length, 1, 'bound before the session is opened');

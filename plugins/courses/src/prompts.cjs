@@ -3,6 +3,8 @@
 // Session instructions are appended to the host's own prober/teacher/practice
 // prompts, only in sessions this plugin started (see backend.cjs).
 
+const { quotePath, isFolder } = require('./domain.cjs');
+
 const SUBJECT_STYLE = {
   language: `### Teaching style for a language course
 - Build each lesson around something the learner will actually say or read: a short exchange or a few connected sentences. Start from the whole utterance and its meaning, take it apart into its words and endings, then have the learner rebuild it and produce variations.
@@ -61,6 +63,21 @@ const header = (kind) => `# Courses plugin: ${kind}
 This session was started from the learner's Courses page. The material in this section was prepared in advance and takes precedence over the general instructions above wherever they differ.`;
 
 // ── intake (creating a course) ────────────────────────────────────────────
+function materialsNote(course, phase) {
+  if (!(course.materials ?? []).length) return '';
+  const list = course.materials.map(p => `- ${quotePath(p)}${isFolder(p) ? ' (folder)' : ''}`).join('\n');
+  return phase === 'probe' ? `
+
+## Course materials the learner provided
+The learner attached these files and folders when creating the course. Do not ask what materials they have. Look through them before you ask anything: \`read\` for text and images, \`pdf\` for PDFs, \`ls\`/\`find\`/\`grep\` inside folders. Aim to learn their scope, order and level (contents pages, headings, syllabus, exercise sets), not to read every page. Then probe against what they actually cover, and include in the \`probe_done\` assessment a short map of each material: what it covers and in what order. If one cannot be opened, tell the learner which and carry on.
+
+${list}` : `
+
+## Course materials the learner provided
+${list}
+
+The course should follow these unless the probe shows a reason not to: let their structure and order shape the modules and units, keep their terms and notation, and say in each unit's summary which part of which material it draws on (chapter, section or pages). Open them again here if you need more detail. In the learner profile, list every material with its full path and a map of what it covers, so that later lessons, which get the paths but not this conversation, know where to look.`;
+}
 function intakeProber(course) {
   return `${header('course intake')}
 
@@ -70,7 +87,7 @@ The learner is setting up a **course**: a multi-week sequence of modules, units 
 - Establish the goal for the whole course: what they want to be able to do at the end, why, and what materials they have (ask for file paths if they mention books or notes).
 - Probe across the whole span of the course, not one lesson's worth. Bracket the learner's edge on each major strand the course will need, so that the outline can skip what is solid and start each strand in the right place.
 - Keep it proportionate: enough evidence to lay out the units, not an exhaustive exam. Later lessons each open with their own short check.
-- Conclude with \`probe_done\` as usual. Its assessment is what the course outline will be designed from, so report per strand what is solid, what is rusty and what is new.${course.intakeDigest ? `
+- Conclude with \`probe_done\` as usual. Its assessment is what the course outline will be designed from, so report per strand what is solid, what is rusty and what is new.${materialsNote(course, 'probe')}${course.intakeDigest ? `
 
 ## Evidence from an earlier session
 The learner asked to build this course on a session they already had. Its record is summarised below. Treat it as evidence you already hold: do not re-probe what it shows clearly. Ask only about what it leaves uncertain, what may have faded since, and what the course goal adds beyond it. If it already answers everything, a couple of confirming questions are enough.
@@ -88,7 +105,7 @@ This session designs a **course** from the probe above. It does not teach. Do no
 3. Write the learner profile: what they hold solidly, what is rusty, how they reason, their background, their goal and preferences, and the materials they named (with file paths). Every later lesson is planned and taught from this profile, by an agent that has not seen this conversation, so make it complete and specific.
 4. Call \`plan_init\` with a map of the units (one node per unit, edges = prerequisites) so the learner sees the shape of the course, then call \`course_save_outline\` with the full outline. Lessons inside each unit are planned later, when the learner reaches the unit, from how the earlier lessons actually went.
 5. Present the outline in a few sentences: the arc, why it is ordered this way, what is skipped and why. Ask whether they want changes. If they do, revise and call \`course_save_outline\` again (it replaces the outline until the first lesson starts).
-6. Once they are happy, tell them the course is on their **Courses** page and that the first unit is ready to start from there. Then stop: lessons run in their own sessions.${course.intakeDigest ? `
+6. Once they are happy, tell them the course is on their **Courses** page and that the first unit is ready to start from there. Then stop: lessons run in their own sessions.${materialsNote(course, 'design')}${course.intakeDigest ? `
 
 The earlier session summarised in the probe instructions is evidence too: units whose content it shows was taught and checked successfully can be marked mastered, and its unfinished part of the map is where the course should pick up.` : ''}`;
 }

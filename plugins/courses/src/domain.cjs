@@ -261,6 +261,7 @@ function buildLessonBrief(state, lessonId, now) {
     `Position: Module ${pos.moduleIndex} “${m.title}” · Unit ${pos.moduleIndex}.${pos.unitIndex} “${unit.title}” · Lesson ${pos.lessonIndex} of ${pos.lessonCount}${lesson.kind === 'repair' ? ' (repair lesson)' : ''}.`,
     `### Learner profile (from the course intake)\n${c.profile}`,
     ...(c.teachingNotes ? [`### Teaching notes for this course\n${c.teachingNotes}`] : []),
+    ...((c.materials ?? []).length ? [`### Course materials (the learner's own files)\nThe learner gave these for the course to follow. Before teaching, open the part that covers this lesson's targets (\`read\` for text and images, \`pdf\` for PDFs, \`ls\`/\`find\`/\`grep\` inside folders) and teach from it: keep its terms, notation and order, use its examples and exercises where they fit, and tell the learner where in the material the lesson sits (chapter, section or page). Read only what this lesson needs. If a file cannot be opened, say so once and carry on without it.\n${materialLines(c)}`] : []),
     `### Course outline (✓ done, → this unit)\n${outlineText(c, unit.id)}`,
     `### This unit's objectives\n${unit.objectives.map(o => `- ${o}`).join('\n')}`,
     `## This lesson: ${lesson.title}`,
@@ -458,6 +459,37 @@ function gradeQuiz(state, unit, answers, now) {
 }
 
 // ── earlier-session digest (course intake built on an existing session) ───
+// ── course materials: the learner's own files and folders, kept as paths ──
+// Same rule as the host's file chips: a single-line rooted path. A folder ends in a separator.
+const MAX_MATERIALS = 30;
+function isRootedPath(path) {
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(path)) return false;
+  return path.startsWith('/') || path.startsWith('~/') || /^[a-z]:[\\/]/i.test(path) || /^\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$)/u.test(path);
+}
+function materials(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) fail('Course materials must be a list of file paths.');
+  const seen = new Set(), list = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') fail('Each course material must be a file path.');
+    const path = entry.trim();
+    if (!path) continue;
+    if (path.length > 1000) fail('A course material path is too long.');
+    if (!isRootedPath(path)) fail(`“${clip(path, 80)}” is not a full path. Give the whole path, starting from / or ~/ (or a drive letter on Windows).`);
+    if (!seen.has(path)) { seen.add(path); list.push(path); }
+  }
+  if (list.length > MAX_MATERIALS) fail(`A course can have at most ${MAX_MATERIALS} materials. Add a folder instead of its files.`);
+  return list;
+}
+/** Wrapped as the host wraps paths in learner text, so they show as file chips. */
+function quotePath(path) {
+  let width = 1;
+  for (const run of path.matchAll(/`+/g)) width = Math.max(width, run[0].length + 1);
+  const mark = '`'.repeat(width), pad = path.startsWith('`') || path.endsWith('`') ? ' ' : '';
+  return `${mark}${pad}${path}${pad}${mark}`;
+}
+const isFolder = path => /[\\/]$/.test(path);
+const materialLines = c => (c.materials ?? []).map(p => `- ${quotePath(p)}${isFolder(p) ? ' (folder)' : ''}`).join('\n');
 function clip(value, max) { const s = String(value ?? '').replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; }
 function sessionDigest(record, maxChars = 24000) {
   if (!record || !Array.isArray(record.messages)) return '';
@@ -496,6 +528,7 @@ function sessionDigest(record, maxChars = 24000) {
 }
 
 module.exports = {
+  materials, materialLines, quotePath, isFolder, MAX_MATERIALS,
   SUBJECTS, ITEM_KINDS, OUTCOMES, RATINGS, FIELD_KEYS, QUESTION_TYPES,
   newId, text, list, newUnit, course, units, locateUnit, locateLesson, position,
   lessonSettled, quizPassed, unitStatus, nextAction, progress, started, lessonTaken,
