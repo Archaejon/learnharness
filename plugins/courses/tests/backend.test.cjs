@@ -261,9 +261,9 @@ test('failed and interrupted planning is visible and retryable; settings are val
   assert.equal(retry.purpose, 'user'); assert.notEqual(retry.requestId, task.requestId);
   await assert.rejects(host.finish(retry.id, 'succeeded', { lessons: [] }), /lessons must have 1–10 entries/);
   // Simulate a restart while the plan is still running: the job is reported as interrupted, not lost.
-  const copy = JSON.parse(fs.readFileSync(path.join(host.dataDirectory, 'courses.json'), 'utf8'));
-  assert.equal(copy.courses[0].modules[0].units[0].plan.status, 'planning');
-  const second = fakeHost(t); fs.writeFileSync(path.join(second.dataDirectory, 'courses.json'), JSON.stringify(copy)); activate(second.ctx);
+  const onDisk = fs.readdirSync(path.join(host.dataDirectory, 'course-data')).filter(f => f.endsWith('.json'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(host.dataDirectory, 'course-data', onDisk[0]), 'utf8')).body.course.modules[0].units[0].plan.status, 'planning');
+  const second = fakeHost(t); fs.cpSync(host.dataDirectory, second.dataDirectory, { recursive: true }); activate(second.ctx);
   unit = (await second.call('get-state')).courses[0].modules[0].units[0];
   assert.equal(unit.plan.status, 'failed'); assert.match(unit.plan.error, /interrupted before it started/);
 

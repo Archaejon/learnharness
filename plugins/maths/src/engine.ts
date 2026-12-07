@@ -44,12 +44,17 @@ export function parse(text: string, known?: ReadonlySet<string>, answer = false)
   const isFn = (name: string | undefined) => !!name && (known?.has(name) || typeof (math as unknown as Record<string, unknown>)[name] === "function");
   type Fn = { type: string; fn?: { name?: string } | string; name?: string; args?: MathNode[]; value?: unknown };
   const fnName = (f: Fn) => (typeof f.fn === "string" ? f.fn : f.fn?.name);
-  // x(x + 1) means x times (x + 1) unless x is a function.
-  const node = parseRaw(source).transform(n => {
-    const f = n as unknown as Fn, name = f.type === "FunctionNode" ? fnName(f) : undefined;
-    if (name && !isFn(name) && f.args?.length === 1) return new math.OperatorNode("*", "multiply", [new math.SymbolNode(name), new math.ParenthesisNode(f.args[0]!)], true);
-    return n;
-  });
+  // x(x + 1) means x times (x + 1) unless x is a function, and in x(x + 1)^4 the power belongs to the bracket.
+  type Op = { type: string; op?: string; args?: MathNode[] };
+  const times = (left: MathNode, right: MathNode) => new math.OperatorNode("*", "multiply", [left, right], true);
+  const split = (n: MathNode): [MathNode, MathNode] | null => {
+    const f = n as unknown as Fn, o = n as unknown as Op;
+    if (f.type === "FunctionNode") { const name = fnName(f); return name && !isFn(name) && f.args?.length === 1 ? [new math.SymbolNode(name), new math.ParenthesisNode(f.args[0]!)] : null; }
+    if (o.type !== "OperatorNode" || o.op !== "^" || o.args?.length !== 2) return null;
+    const base = split(o.args[0]!);
+    return base && (o.args[0] as unknown as Fn).type === "FunctionNode" ? [base[0], new math.OperatorNode("^", "pow", [base[1], o.args[1]!])] : null;
+  };
+  const node = parseRaw(source).transform(n => { const own = split(n); return own ? times(own[0], own[1]) : n; });
   node.traverse((n, path, parent) => {
     const f = n as unknown as Fn;
     if (f.type === "FunctionAssignmentNode" || f.type === "AssignmentNode" || f.type === "BlockNode") throw new Error("Write an expression, not a definition.");
@@ -64,10 +69,15 @@ export function parse(text: string, known?: ReadonlySet<string>, answer = false)
   });
   return node;
 }
-export function tex(text: string): string {
+/** `letters`: single letters are variables (italic), not units; right for formulas, wrong for "5 m". */
+export function tex(text: string, letters = false): string {
+  const handler = (n: MathNode): string | undefined => {
+    const s = n as unknown as { type: string; name?: string };
+    return s.type === "SymbolNode" && /^[A-Za-z]$/.test(s.name ?? "") && !CONSTANTS.has(s.name!) ? ` ${s.name}` : undefined;
+  };
+  const one = (part: string) => parse(part).toTex({ parenthesis: "auto", ...(letters ? { handler } : {}) });
   const eq = splitEquation(text);
-  if (eq) return `${parse(eq[0]).toTex({ parenthesis: "auto" })} = ${parse(eq[1]).toTex({ parenthesis: "auto" })}`;
-  return parse(text).toTex({ parenthesis: "auto" });
+  return eq ? `${one(eq[0])} = ${one(eq[1])}` : one(text);
 }
 /** Free symbols: names that are not constants, units used as functions, or function names. */
 export function variables(node: MathNode): string[] {

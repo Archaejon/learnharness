@@ -93,3 +93,8 @@ test("review: capo applies whichever side of tab= it is written on, and a quarte
   const { parseFretboard } = await import("../src/fretboard.ts");
   assert.equal(parseFretboard("instrument: oud\nnotes: 1:0.5 1:7").from, 1);
 });
+test("fretboard: a range written from fret 0 starts at the nut", () => {
+  const board = parseFretboard("title: C major, open position\nnotes: 5:3 4:0 4:2 4:3 3:0 3:2 2:0 2:1\nroots: 5:3 2:1\nfrets: 0-3\nlabels: names");
+  assert.equal(board.from, 1); assert.equal(board.to, 4);
+  assert.throws(() => parseFretboard("notes: 5:3\nfrets: 0-0"), /range such as 1-5/);
+});

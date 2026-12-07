@@ -128,7 +128,8 @@ function activate(ctx) {
   let disposed = false;
   const alive = () => { if (disposed || ctx.signal.aborted) fail('Courses is disabled.'); };
   const notify = () => { if (!disposed && !ctx.signal.aborted) { try { ctx.events.emit('changed'); } catch { /* notification only */ } } };
-  function change(update) { alive(); const result = store.change(update); notify(); scheduleRegions(); return result; }
+  // `courseId` promises the change stays inside that course (see store.cjs); only its file is rewritten.
+  function change(update, courseId) { alive(); const result = store.change(update, courseId); notify(); scheduleRegions(); return result; }
   // The knowledge graph draws one region per session. A course's sessions (the one it grew from,
   // its setup, lessons and examiner sessions) share one region named after the course instead.
   let regionTimer = null;
@@ -379,7 +380,7 @@ function activate(ctx) {
         const reviewLog = tool('course_review_log', 'Log review results',
           'Record how the learner did on this lesson\'s due review items (the R-labels in the lesson brief). Each item can be logged once per lesson. This updates the spaced-repetition schedule.',
           prompts.reviewLogParameters, input => {
-            const applied = change(s => domain.applyReviewLog(s, linked(s, chatId), input, Date.now(), chatId));
+            const applied = change(s => domain.applyReviewLog(s, linked(s, chatId), input, Date.now(), chatId), store.get().bindings[chatId]?.courseId);
             return toolText(`Logged ${applied.length} review result${applied.length === 1 ? '' : 's'}: ${applied.map(a => `${a.ref}=${Object.keys(domain.RATINGS).find(k => domain.RATINGS[k] === a.rating)}`).join(', ')}.`, { ok: true, logged: applied.length });
           });
         if (agent === 'prober') return [reviewLog];
@@ -725,7 +726,7 @@ function activate(ctx) {
   register('rate-card', input => {
     if (typeof input.requestId !== 'string' || !input.requestId) fail('Missing request ID.');
     if (!rateReceipts.has(input.requestId)) {
-      const rated = change(s => { const now = Date.now(), r = trainer.rateCard(s, input, now); return { itemId: r.item.id, before: r.before, after: r.after, due: r.item.schedule.due, rating: input.rating }; });
+      const rated = change(s => { const now = Date.now(), r = trainer.rateCard(s, input, now); return { itemId: r.item.id, before: r.before, after: r.after, due: r.item.schedule.due, rating: input.rating }; }, typeof input.itemId === 'string' && Object.hasOwn(store.get().items, input.itemId) ? store.get().items[input.itemId].courseId : undefined);
       rateReceipts.set(input.requestId, rated);
       if (rateReceipts.size > 200) rateReceipts.delete(rateReceipts.keys().next().value);
     }

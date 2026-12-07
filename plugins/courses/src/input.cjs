@@ -365,7 +365,7 @@ function createInput({ ctx, store, change, register, notify, alive, resolveModel
       s.wordMarks ??= {}; const mark = (s.wordMarks[m.courseId] ??= { known: [] }), set = new Set(mark.known);
       for (const word of words) { if (input.known === false) set.delete(word); else set.add(word); }
       mark.known = [...set].slice(-20000);
-    });
+    }, m.courseId);
     return { ok: true };
   });
   // Meanings for the new words of a text, from one call to the planning model; kept with the text.
@@ -407,7 +407,7 @@ function createInput({ ctx, store, change, register, notify, alive, resolveModel
     const seconds = Number.isFinite(input.seconds) ? Math.min(Math.max(Math.round(input.seconds), 0), 3600) : 0;
     meta(store.get(), input.readingId);
     const heard = Number.isFinite(input.listenSeconds) ? Math.min(Math.max(Math.round(input.listenSeconds), 0), 3600) : 0;
-    change(s => { const m = s.readings[input.readingId]; m.seconds = (m.seconds || 0) + seconds; if (input.listened === true) m.listens = (m.listens || 0) + 1; if (heard) m.listenSeconds = (m.listenSeconds || 0) + heard; if (input.finished === true) m.finishedAt = Date.now(); else if (input.finished === false) m.finishedAt = null; });
+    change(s => { const m = s.readings[input.readingId]; m.seconds = (m.seconds || 0) + seconds; if (input.listened === true) m.listens = (m.listens || 0) + 1; if (heard) m.listenSeconds = (m.listenSeconds || 0) + heard; if (input.finished === true) m.finishedAt = Date.now(); else if (input.finished === false) m.finishedAt = null; }, store.get().readings[input.readingId].courseId);
     return store.get().readings[input.readingId];
   });
   register('input-delete', input => {

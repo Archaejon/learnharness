@@ -169,3 +169,9 @@ test("review: plot axes far from zero do not loop", () => {
   const spec = parsePlot("y = x\nx: 1e16..1e16+4");
   assert.ok(spec); // drawing is covered by the browser check; here the point is that parsing and tick maths return
 });
+test("a power after x(…) belongs to the bracket", () => {
+  assert.equal(status({ kind: "expression", expected: "30*x*(3*x^2+1)^4" }, "30x(3x^2+1)^4"), "correct");
+  assert.equal(status({ kind: "expression", expected: "x^3+2x^2+x" }, "x(x+1)^2"), "correct");
+  assert.equal(status({ kind: "expression", expected: "x^2*(x+1)^2" }, "(x(x+1))^2"), "correct");
+  assert.equal(tex("30x(3x^2+1)^4").includes("left(x"), false);
+});

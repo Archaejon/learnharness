@@ -83,8 +83,9 @@ export function parseFretboard(source: string): Fretboard {
   let from = fretted.length ? Math.max(1, Math.floor(Math.min(...fretted))) : 1, to = fretted.length ? Math.ceil(Math.max(...fretted)) : 3;
   if (fields.has("frets")) {
     const range = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(fields.get("frets")!);
-    if (!range || Number(range[1]) < 1 || Number(range[2]) > 24 || Number(range[2]) < Number(range[1])) throw new Error("frets: write a range such as 1-5.");
-    from = Math.min(from, Number(range[1])); to = Math.max(to, Number(range[2]));
+    // 0-3 is a natural way to say "from the nut": open strings are drawn at the nut either way.
+    if (!range || Number(range[2]) < 1 || Number(range[2]) > 24 || Number(range[2]) < Number(range[1])) throw new Error("frets: write a range such as 1-5.");
+    from = Math.min(from, Math.max(1, Number(range[1]))); to = Math.max(to, Number(range[2]));
   } else if (to <= 4 || (from <= 3 && dots.some(d => d.fret === 0))) from = 1; // near the nut, or with open strings: show the nut
   to = Math.max(to, from + (chord ? 3 : 3));
   if (to - from > 16) throw new Error("That spans too many frets for one diagram. Split it into positions.");

@@ -186,7 +186,13 @@ Settings → Courses → Speech selects a provider: Azure Speech, OpenAI, Eleven
 
 ## Data
 
-One versioned snapshot, `core-plugin-data/courses/courses.json`, replaced atomically (plus the speech cache and key file described above): settings, courses (outline, lesson records with their frozen briefs and outcomes, quizzes and attempts), review items with FSRS state, the review log, and the session bindings. The plugin never writes native sessions or the graph; deleting a course leaves its sessions in the sidebar, and a session deleted from the sidebar is detected and shown as missing.
+Under `core-plugin-data/courses/` (plus the speech cache and key file described above), each file replaced atomically:
+
+- `courses.json`: settings, session bindings, the order of the courses, the reading and video lists, and review items that belong to no course.
+- `course-data/<course id>.json`: one course — its outline (lesson records with their frozen briefs and outcomes, quizzes and attempts), its review items with FSRS state, and its review log for the last 90 days.
+- `course-data/<course id>.history.jsonl`: that course's review log older than 90 days, one entry per line. Entries move here when the plugin starts; nothing reads them back, and deleting the course deletes the file.
+
+In memory the plugin still works on one state object (`store.cjs`). A change that names its course (`change(update, courseId)`: rating a card, a lesson's review log, reader progress) copies and rewrites only that course's file; any other change compares every course and rewrites those that differ, with `courses.json` written last. Test runs refuse a change that names one course and touches another. A single-file snapshot from before this layout is split on first start and kept as `courses.v1.backup.json`. The plugin never writes native sessions or the graph; deleting a course leaves its sessions in the sidebar, and a session deleted from the sidebar is detected and shown as missing.
 
 ## Background work and cost
 

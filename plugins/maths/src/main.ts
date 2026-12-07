@@ -17,9 +17,9 @@ const KEYS: [string, string, number?][] = [["x²", "^2"], ["xⁿ", "^"], ["√",
 
 /** TeX for whatever was typed, by kind; throws with a readable message while it does not parse. */
 export function preview(e: Engine, kind: string, text: string): string {
-  if (kind === "list") { const parts = e.splitList(text); if (!parts.length) throw new Error("Nothing to read yet."); return parts.map(p => e.tex(p)).join(",\\; "); }
+  if (kind === "list") { const parts = e.splitList(text); if (!parts.length) throw new Error("Nothing to read yet."); return parts.map(p => e.tex(p, true)).join(",\\; "); }
   if (kind === "equation" && !e.splitEquation(text)) { e.tex(text); throw new Error("An equation needs one equals sign."); }
-  return e.tex(text);
+  return e.tex(text, kind !== "number");
 }
 
 interface EditorProps { input: { payload: MathsPayload }; answer: State; active: boolean; signal: AbortSignal; onChange(state: State): void }
@@ -85,7 +85,7 @@ function mountResult(ui: Ui, container: HTMLElement, o: { question?: string; ans
   const raw = doc.createElement("code"); raw.textContent = typed; answer.append(raw);
   const shown = block(answer, "lh-maths-preview");
   const result = (o.outcome && "result" in o.outcome ? o.outcome.result : undefined) as { status?: string; note?: string; kind?: string } | undefined;
-  void engine().then(e => { if (o.signal.aborted) return; try { const tex = typed.includes(",") && !typed.includes("[") ? e.splitList(typed).map(p => e.tex(p)).join(",\\; ") : e.tex(typed); made.push(ui.mountMarkdown(shown, { text: `$$${tex}$$` }, { signal: o.signal })); } catch { /* the typed text above is enough */ } }, () => {});
+  void engine().then(e => { if (o.signal.aborted) return; try { const letters = !!result?.kind && result.kind !== "number", tex = typed.includes(",") && !typed.includes("[") ? e.splitList(typed).map(p => e.tex(p, letters)).join(",\\; ") : e.tex(typed, letters); made.push(ui.mountMarkdown(shown, { text: `$$${tex}$$` }, { signal: o.signal })); } catch { /* the typed text above is enough */ } }, () => {});
   if (o.outcome) {
     const status = result?.status, slot = doc.createElement("span"); slot.className = "lh-maths-badge"; (o.header ?? container).append(slot); nodes.push(slot);
     made.push(ui.mountBadge(slot, status === "correct" ? { text: "Matches", color: "var(--color-green-500, #22c55e)" } : status === "incorrect" ? { text: "Does not match", color: "var(--color-red-500, #ef4444)" } : { text: "Not checked" }, { signal: o.signal }));
