@@ -494,7 +494,7 @@ function sessionDigest(record, maxChars = 24000) {
 
 module.exports = {
   SUBJECTS, ITEM_KINDS, OUTCOMES, RATINGS, FIELD_KEYS, QUESTION_TYPES,
-  newId, text, course, units, locateUnit, locateLesson, position,
+  newId, text, list, newUnit, course, units, locateUnit, locateLesson, position,
   lessonSettled, quizPassed, unitStatus, nextAction, progress, started,
   lessonReviewSettings, courseItems, dueItems, rateItem, newItem, itemContent, languageTag,
   emptyQuiz, applyOutline, validateOutline, newLesson, validateUnitPlan, applyUnitPlan,

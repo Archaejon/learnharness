@@ -91,6 +91,16 @@ The **lesson brief** (course goal, learner profile, outline with position, this 
 
 Subject style is one of `language`, `text-study`, `maths-science` or `general`, chosen at intake. It only selects a paragraph of teaching advice and the kinds of review item to record; see `plugins/courses/src/prompts.cjs`, which holds every instruction and tool schema.
 
+## Course chat: changing a course by talking to it
+
+Every active course has a **Change this course** button (later **Course chat**) in its rail and in Course options. It opens one teaching session per course, bound as `advisor`, in which the learner says what they want different and the agent edits the course (`plugins/courses/src/advisor.cjs`). The prober is told to step aside; the teacher gets a designer's brief and three tools:
+
+- `course_overview`: goal, profile, teaching notes, every module, unit and lesson with status and id, quiz scores and review counts.
+- `course_edit_outline`: a list of changes applied together or not at all: add, update, remove or move modules and units; skip or include a unit; plan a unit again; add, update or remove lessons. A `reason` is kept as a note for the planner.
+- `course_update_settings`: goal, learner profile, standing teaching notes, level, or a one-off note for the next lesson and unit plan.
+
+The record is protected: lessons that were taken, their outcomes, review items and quiz results cannot be edited; a unit whose lessons have started cannot be skipped or planned again, though its remaining lessons can change. Nothing is taught in this session.
+
 ## Review trainer and items
 
 `plugins/courses/src/trainer.cjs` decides what comes next: learning steps that are ready, then due reviews, then new items up to the daily allowance, then learning steps due within twenty minutes. Items the teacher records at the end of a lesson enter as reviews (being taught and checked counts as the first review). Words collected from sentence blocks, and hand-added or imported items, start as "new"; only the last two count against the daily allowance. The schedule belongs to the item; the route used to test it (read, produce, listen, or plain recall) is chosen per presentation, weighted toward the route last rated lowest, in the same way Flashcards chooses a cue.

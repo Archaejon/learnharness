@@ -11,6 +11,7 @@ const { createInput } = require('./input.cjs');
 const { createVideos } = require('./videos.cjs');
 const { createWords } = require('./words.cjs');
 const { createAsk } = require('./ask.cjs');
+const { createAdvisor } = require('./advisor.cjs');
 
 const fail = (message) => { throw new Error(message); };
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'interrupted'];
@@ -322,6 +323,7 @@ function activate(ctx) {
     if (c.subject !== 'language' && c.subject !== 'text-study') return null;
     return trainer.canSpeak(state.settings.tts, c.language) ? { language: c.language } : null;
   }
+  let advisor = null; // the course chat; created once the handlers it needs exist
   function bound(chatId) {
     const state = store.get(), binding = Object.hasOwn(state.bindings, chatId) ? state.bindings[chatId] : null;
     if (!binding) return null;
@@ -333,6 +335,7 @@ function activate(ctx) {
     text(context) {
       const b = bound(context.chatId);
       if (!b) return undefined;
+      if (b.binding.type === 'advisor') return advisor?.instructions(b, context.agent);
       if (b.binding.type === 'intake') return context.agent === 'prober' ? prompts.intakeProber(b.course) : context.agent === 'teacher' ? prompts.intakeTeacher(b.course) : undefined;
       if (b.binding.type === 'lesson') {
         let lesson; try { lesson = domain.locateLesson(b.state, b.binding.lessonId).lesson; } catch { return undefined; }
@@ -361,6 +364,7 @@ function activate(ctx) {
       const b = bound(context.chatId);
       if (!b) return [];
       const { chatId, agent } = context;
+      if (b.binding.type === 'advisor') return agent === 'teacher' && advisor ? advisor.tools(b) : [];
       if (b.binding.type === 'intake' && agent === 'teacher') return [tool('course_save_outline', 'Save course outline',
         'Save (or replace) the outline of the course being designed in this intake session: modules, units with objectives, and the learner profile. Call it after presenting the map with plan_init. It can be called again to revise until the first lesson starts.',
         prompts.outlineParameters, input => {
@@ -459,9 +463,11 @@ function activate(ctx) {
       }));
       const intakeMissing = !!c.intakeChatId && !exists(c.intakeChatId);
       if (c.intakeChatId && !intakeMissing) sessions[c.intakeChatId] = { type: 'intake', courseId: c.id };
+      const chatMissing = !!c.advisorChatId && !exists(c.advisorChatId);
+      if (c.advisorChatId && !chatMissing) sessions[c.advisorChatId] = { type: 'advisor', courseId: c.id };
       return {
         id: c.id, title: c.title, goal: c.goal, subject: c.subject, status: c.status, archived: !!c.archived, createdAt: c.createdAt, updatedAt: c.updatedAt,
-        intakeChatId: intakeMissing ? null : c.intakeChatId, sourceTitle: c.sourceTitle ?? null,
+        intakeChatId: intakeMissing ? null : c.intakeChatId, courseChatId: chatMissing ? null : c.advisorChatId ?? null, sourceTitle: c.sourceTitle ?? null,
         design: c.design ? { status: c.design.status, error: c.design.error ?? null, activity: activity(c.design.taskId) ?? null } : null, profile: c.profile, teachingNotes: c.teachingNotes,
         progress: domain.progress(c), next, modules,
         language: c.language || null, level: c.level ?? null, input: inputTotals(s, c.id),
@@ -489,6 +495,7 @@ function activate(ctx) {
   // Words collected from lessons, and how well each is known (words.cjs).
   wordBook = createWords({ ctx, store, change, register, domain, notify, resolveModel, observers, isDisposed: () => disposed || ctx.signal.aborted });
   createAsk({ ctx, store, register, domain, resolveModel });
+  advisor = createAdvisor({ ctx, store, change, register, bound, tool, toolText, sessionIds, chatId, view, autoPlanNext });
 
   register('get-state', view);
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });

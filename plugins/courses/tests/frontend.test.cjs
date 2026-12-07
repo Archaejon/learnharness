@@ -329,3 +329,20 @@ test('sentence blocks: matching coloured blocks, and a build prompt that hides t
   f.codeBlocks.sentence.mount(raw, { language: 'sentence', source: 'just words', meta: '', incomplete: false, signal: new AbortController().signal });
   assert.equal(raw.textContent, 'just words');
 });
+
+test('the course page opens a course chat, once, and reopens it afterwards', async t => {
+  const f = await fixture(t);
+  const created = await f.host.call('create-course', { goal: 'Arabic' });
+  f.host.sessions.push({ id: 'chat_i', title: 'i' });
+  await f.host.call('bind-intake', { courseId: created.courseId, chatId: 'chat_i' });
+  await f.host.tool('chat_i', 'teacher', 'course_save_outline', outline());
+  await f.notify();
+  await f.click('Change this course'); await f.settle();
+  const chat = f.started.at(-1);
+  assert.match(chat.title, /^Course chat: Damascene Arabic/); assert.equal(chat.listed, false); assert.equal(f.opened.at(-1), chat.id);
+  assert.equal((await f.host.call('get-state')).sessions[chat.id].type, 'advisor');
+  await f.notify();
+  const count = f.started.length;
+  await f.click('Course chat'); await f.settle();
+  assert.equal(f.started.length, count, 'no second session'); assert.equal(f.opened.at(-1), chat.id);
+});

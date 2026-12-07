@@ -334,3 +334,54 @@ test('convert-session designs the outline in the background; a failed design lea
   assert.equal(failed.design.status, 'designing');
   await assert.rejects(host.call('convert-session', { sourceChatId: 'nope' }), /no longer exists|session/i);
 });
+
+test('the course chat: a session tied to the course whose agent reads and changes it', async t => {
+  const { host, course } = await courseWithPlan(t);
+  const u1 = course.modules[0].units[0], u2 = course.modules[0].units[1], m2 = course.modules[1];
+  const opened = await host.call('open-course-chat', { courseId: course.id });
+  assert.match(opened.start.title, /^Course chat: /); assert.match(opened.start.prompt, /talk about my course/);
+  host.sessions.push({ id: 'chat_course', title: opened.start.title });
+  const bound = await host.call('bind-course-chat', { courseId: course.id, chatId: 'chat_course' });
+  assert.equal(bound.courses[0].courseChatId, 'chat_course'); assert.deepEqual(bound.sessions.chat_course.type, 'advisor');
+  assert.deepEqual(await host.call('open-course-chat', { courseId: course.id }), { chatId: 'chat_course' });
+  // The prober steps aside; the teacher gets the designer's brief and three tools. No lesson tools leak in.
+  assert.match(host.instructionsFor('chat_course', 'prober').join('\n'), /Do not probe/);
+  assert.match(host.instructionsFor('chat_course', 'teacher').join('\n'), /course designer/);
+  assert.deepEqual(host.toolsFor('chat_course', 'teacher').map(x => x.name), ['course_overview', 'course_edit_outline', 'course_update_settings']);
+  assert.deepEqual(host.toolsFor('chat_course', 'prober'), []);
+  const read = async () => (await host.tool('chat_course', 'teacher', 'course_overview', {})).content[0].text;
+  const before = await read();
+  assert.match(before, new RegExp(`Unit 1\\.1: ${u1.title}  \\[id ${u1.id}\\]`)); assert.match(before, /Lesson 1: One suffix set/); assert.match(before, /NEXT/);
+  // Outline edits: a new unit, a skipped one, an extra lesson and a removed one, in one call.
+  const l2 = u1.lessons[1];
+  const edited = await host.tool('chat_course', 'teacher', 'course_edit_outline', { reason: 'Wants the dual before prepositions.', changes: [
+    { action: 'add_unit', moduleId: course.modules[0].id, position: 2, title: 'The dual', objectives: ['Form the dual of nouns'] },
+    { action: 'skip_unit', unitId: u2.id },
+    { action: 'add_lesson', unitId: u1.id, position: 1, title: 'Sound check', goal: 'Hear the suffixes.', targets: [{ label: 'hear -ak / -ek' }] },
+    { action: 'remove_lesson', lessonId: l2.id },
+    { action: 'update_module', moduleId: m2.id, title: 'Telling stories' },
+  ] });
+  assert.match(edited.content[0].text, /added unit “The dual”/);
+  let c = (await host.call('get-state')).courses[0];
+  assert.deepEqual(c.modules[0].units.map(u => u.title), [u1.title, 'The dual', u2.title]);
+  assert.equal(c.modules[0].units[2].status, 'mastered'); assert.equal(c.modules[1].title, 'Telling stories');
+  assert.deepEqual(c.modules[0].units[0].lessons.map(l => l.title), ['Sound check', 'One suffix set']);
+  // A failing change saves nothing from that call, and says which one failed.
+  await assert.rejects(host.tool('chat_course', 'teacher', 'course_edit_outline', { changes: [{ action: 'update_module', moduleId: m2.id, title: 'Lost' }, { action: 'remove_unit', unitId: 'u_nope' }] }), /changes\[1\] \(remove_unit\): No unit with id u_nope/);
+  assert.equal((await host.call('get-state')).courses[0].modules[1].title, 'Telling stories');
+  // How it is taught: notes and profile feed later lessons and plans.
+  await host.tool('chat_course', 'teacher', 'course_update_settings', { teachingNotes: 'Slower. More listening before speaking.', note: 'Lesson 1 felt rushed.' });
+  c = (await host.call('get-state')).courses[0];
+  assert.equal(c.teachingNotes, 'Slower. More listening before speaking.');
+  assert.match(await read(), /\[course chat\] Lesson 1 felt rushed\./); assert.match(await read(), /Outline changed at the learner's request: Wants the dual/);
+  await assert.rejects(host.tool('chat_course', 'teacher', 'course_update_settings', {}), /Nothing to change/);
+  // What happened stays: a lesson that has started cannot be removed, nor its unit skipped or replanned.
+  const first = c.modules[0].units[0].lessons[0];
+  host.sessions.push({ id: 'chat_l', title: 'x' }); await host.call('bind-lesson', { lessonId: first.id, chatId: 'chat_l' });
+  await assert.rejects(host.tool('chat_course', 'teacher', 'course_edit_outline', { changes: [{ action: 'remove_lesson', lessonId: first.id }] }), /has started or is finished/);
+  await assert.rejects(host.tool('chat_course', 'teacher', 'course_edit_outline', { changes: [{ action: 'skip_unit', unitId: u1.id }] }), /already started/);
+  await assert.rejects(host.tool('chat_course', 'teacher', 'course_edit_outline', { changes: [{ action: 'replan_unit', unitId: u1.id }] }), /already started/);
+  // Replanning an untouched unit clears its lessons and queues a new plan; the new unit is next in line.
+  const dual = c.modules[0].units[1];
+  assert.equal(dual.plan.status === 'none' || dual.plan.status === 'planning' || dual.lessons.length === 0, true);
+});

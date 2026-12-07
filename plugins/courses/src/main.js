@@ -76,6 +76,12 @@ export function activate(ctx) {
     if (opened.chatId) ctx.app.openSession(opened.chatId);
     else await launch(opened.start, chatId => ctx.call('bind-intake', { courseId, chatId }));
   }
+  /** The course chat: talk about the course and have it changed. One per course; it is reopened if it exists. */
+  async function openCourseChat(courseId, request) {
+    const opened = await ctx.call('open-course-chat', { courseId, ...(request ? { request } : {}) });
+    if (opened.chatId) ctx.app.openSession(opened.chatId);
+    else await launch(opened.start, chatId => ctx.call('bind-course-chat', { courseId, chatId }));
+  }
   async function openLesson(lessonId) {
     const opened = await ctx.call('open-lesson', { lessonId });
     if (opened.chatId) ctx.app.openSession(opened.chatId);
@@ -215,6 +221,7 @@ export function activate(ctx) {
     const courseMenu = (course, anchor, rs) => kit.menu(anchor, [
       { key: 'rename', label: 'Rename…', onSelect: () => renameDialog(course) },
       course.status !== 'intake' ? { key: 'items', label: 'Review items…', onSelect: () => browse(course) } : null,
+      course.status === 'active' ? { key: 'chat', label: course.courseChatId ? 'Open the course chat' : 'Change this course…', onSelect: guarded(() => openCourseChat(course.id)) } : null,
       course.profile ? { key: 'profile', label: 'View learner profile', onSelect: () => profileDialog(course) } : null,
       course.intakeChatId ? { key: 'intake', label: 'Open the setup session', onSelect: () => ctx.app.openSession(course.intakeChatId) } : null,
       { key: 'archive', label: course.archived ? 'Unarchive' : 'Archive', onSelect: guarded(() => mutate('update-course', { courseId: course.id, archived: !course.archived })) },
@@ -383,6 +390,10 @@ export function activate(ctx) {
       fill.style.width = `${p.unitsTotal ? (p.unitsDone / p.unitsTotal) * 100 : 0}%`; bar.append(fill);
       rail.append(bar, el('p', 'cr-muted', `${p.unitsDone} of ${p.unitsTotal} units · ${p.lessonsDone} lesson${p.lessonsDone === 1 ? '' : 's'} done`));
       nextStep(rail, course, rs);
+      if (course.status === 'active') {
+        const chat = el('div', 'cr-rail-actions'); rail.append(chat);
+        kit.button(chat, course.courseChatId ? 'Course chat' : 'Change this course', guarded(() => openCourseChat(course.id)), rs, { variant: 'ghost', title: 'Talk to the course designer: skip or add units, change the pace or style, shift the goal. It edits the course for you.' });
+      }
       const daily = el('div', 'cr-daily'); rail.append(daily);
       const r = course.review;
       daily.append(el('span', 'cr-daily-count', String(r.due)), el('span', 'cr-muted', r.total ? `of ${r.total} items due for review` : 'review items so far'));
