@@ -9,6 +9,8 @@ export interface LocalState {
 	autoSync: boolean;
 	/** A conflict found by any sync and not resolved yet. Pauses automatic sync. */
 	conflict?: { branch: string; remote: string; message: string; at: string };
+	/** GitHub has changes from another computer that this running app has not loaded. */
+	newer?: boolean;
 	/** The last automatic sync's outcome, shown on the settings page. */
 	lastAuto?: { at: string; status: string; message: string };
 }
@@ -23,6 +25,7 @@ export function createLocalState(dataDirectory: string) {
 			const state: LocalState = { autoSync: value.autoSync !== false };
 			const c = value.conflict;
 			if (c && typeof c.branch === "string" && typeof c.remote === "string" && /^[0-9a-f]{40,64}$/.test(c.remote) && typeof c.message === "string" && typeof c.at === "string") state.conflict = c;
+			if (value.newer === true) state.newer = true;
 			const l = value.lastAuto;
 			if (l && typeof l.at === "string" && typeof l.status === "string" && typeof l.message === "string") state.lastAuto = l;
 			return state;

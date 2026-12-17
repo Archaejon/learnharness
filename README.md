@@ -16,6 +16,8 @@
   <a href="https://discord.gg/5tCHHQEB2e">Discord</a>
 </p>
 
+> **This is an unofficial, modified version of [LearnHarness](https://github.com/amosblomqvist/learnharness)** by Amos Blomqvist, changed from 30 November 2026 onwards and not supported by the original project. It is based on version 0.7.0 and adds [Courses](docs/courses.md) (planned lessons, spaced review, vocabulary, reading and listening practice), Maths and Music blocks, learner layers on the knowledge graph, the Arcana and Vellum [themes](docs/themes.md), and [sync between computers](docs/sync.md). Linux builds are on [this fork's releases page](https://github.com/Archaejon/learnharness/releases); it updates only from there. The links above go to the original project. Please report problems with this version [here](https://github.com/Archaejon/learnharness/issues).
+
 LearnHarness uses AI agents to plan and teach lessons from your current understanding to your goal. It builds a detailed picture of what you understand and how you reason. That picture is updated as you learn.
 
 Instead of just giving you an explanation, it uses your answers and thinking to decide what you need next. Teaching builds understanding one reasoning step at a time. Practice makes it usable. A persistent knowledge graph carries it across sessions.

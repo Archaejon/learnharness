@@ -28,7 +28,7 @@ import { nativeSubscriptionStream } from "./subscription-stream.ts";
  * Agent's default Pi attribution otherwise overrides the Models identity. */
 export const APP_IDENTITY = Object.freeze({
 	userAgent: Object.freeze({ custom: `learnharness/${packageMetadata.version}` }),
-	attribution: Object.freeze({ name: packageMetadata.name, url: packageMetadata.homepage }),
+	attribution: Object.freeze({ name: packageMetadata.name, url: "https://github.com/amosblomqvist/learnharness" }),
 });
 
 /**

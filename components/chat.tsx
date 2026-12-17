@@ -721,7 +721,6 @@ export function Chat({
 		const saved = readComposerDraft(chatId);
 		if (saved) applyText(saved);
 		// Mount-only: later edits own the field.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [chatId]);
 	// Saved slot completeness is live, but the session's selected route
 	// comes from its own ordinary model control, never today's Strong pin.

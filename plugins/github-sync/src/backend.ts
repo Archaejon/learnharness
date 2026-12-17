@@ -7,6 +7,10 @@ import { createLocalState, type LocalStateStore } from "./local-state.ts";
 export const HOLD_REASON = "GitHub Sync is syncing";
 export const BUSY_MESSAGE = "LearnHarness is busy. Try again when the current lesson or extraction finishes.";
 
+/** How often a running app looks for unsaved-to-GitHub changes (card reviews
+ *  and edits end no "work") and for newer data from another computer. */
+export const CHECK_EVERY_MS = 3 * 60_000;
+
 /** What the window should do after a result. */
 export type After = "restarting" | "restart-manually" | "reload";
 export type Outcome = (SyncResult | InitResult) & { after?: After };
@@ -28,6 +32,7 @@ export function noteResult(state: LocalStateStore, result: SyncResult | InitResu
 	const at = new Date().toISOString();
 	const patch: Parameters<LocalStateStore["update"]>[0] = {};
 	if (result.status === "conflict") patch.conflict = { branch: result.branch, remote: result.remote, message: result.message, at };
+	if (result.status === "done") patch.newer = undefined;
 	if (automatic) patch.lastAuto = { at, status: result.status, message: result.message };
 	if (Object.keys(patch).length) state.update(patch);
 }
@@ -39,8 +44,16 @@ export async function automatic(ctx: PluginLifecycleContext, kind: "pull" | "syn
 	const current = state.read();
 	if (!current.autoSync || current.conflict) return;
 	const sync = syncFor(ctx.learningDirectory, state, ctx.dataFormats, git);
+	const run = () => kind === "pull" ? sync.autoPull({ signal: ctx.signal }) : sync.autoSync({ signal: ctx.signal });
 	try {
-		const result = kind === "pull" ? await sync.autoPull({ signal: ctx.signal }) : await sync.autoSync({ signal: ctx.signal });
+		let result: Awaited<ReturnType<typeof run>>;
+		try { result = await run(); }
+		catch (error) {
+			// The running app's own periodic commit may be finishing at quit.
+			if (ctx.signal.aborted || !/index\.lock|cannot lock ref/.test(String(error))) throw error;
+			await new Promise(resolve => setTimeout(resolve, 1500));
+			result = await run();
+		}
 		noteResult(state, result, true);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
@@ -95,7 +108,7 @@ export function activate(ctx: PluginBackendContext): void {
 	ctx.handle("status", async () => {
 		ctx.signal.throwIfAborted();
 		const local = state.read();
-		return { ...(await sync.status()), autoSync: local.autoSync, conflict: local.conflict ?? null, lastAuto: local.lastAuto ?? null, automaticAvailable: !!host };
+		return { ...(await sync.status()), autoSync: local.autoSync, newer: local.newer === true, conflict: local.conflict ?? null, lastAuto: local.lastAuto ?? null, automaticAvailable: !!host };
 	});
 	ctx.handle("set-auto", input => {
 		const { enabled } = record(input);
@@ -134,6 +147,22 @@ export function activate(ctx: PluginBackendContext): void {
 	// Push after work ends: commit under the hold, then push without it.
 	// Never pulls, so the running app never needs a restart for this.
 	host?.onIdle(() => { void pushAfterWork(); });
+	// Card reviews, reading progress and edits are not "work", so a lid closed
+	// without quitting would leave them behind. Every file is replaced
+	// atomically, so this commit needs no hold and never interrupts a click.
+	let checking = false;
+	const timer = host ? setInterval(() => { void check(); }, CHECK_EVERY_MS) : undefined;
+	timer?.unref?.();
+	ctx.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
+	async function check(): Promise<void> {
+		const local = state.read();
+		if (checking || ctx.signal.aborted || !local.autoSync || local.conflict) return;
+		checking = true;
+		try {
+			if (await sync.autoCommit({ signal: ctx.signal })) await pushCommitted();
+		} catch (error) { console.warn(`[github-sync] periodic sync failed: ${error instanceof Error ? error.message : String(error)}`); }
+		finally { checking = false; }
+	}
 	async function pushAfterWork(): Promise<void> {
 		const local = state.read();
 		if (!host || ctx.signal.aborted || !local.autoSync || local.conflict) return;
@@ -143,11 +172,13 @@ export function activate(ctx: PluginBackendContext): void {
 		try { committed = await sync.autoCommit({ signal: hold.signal }); }
 		catch (error) { console.warn(`[github-sync] commit after work failed: ${error instanceof Error ? error.message : String(error)}`); return; }
 		finally { hold.release(); }
-		if (!committed) return;
+		if (committed) await pushCommitted();
+	}
+	async function pushCommitted(): Promise<void> {
 		try {
 			const pushed = await sync.autoPush({ signal: ctx.signal });
 			if (pushed === "pushed" || pushed === "behind") {
-				state.update({ lastAuto: { at: new Date().toISOString(), status: pushed, message: pushed === "pushed" ? "Pushed after work ended." : "GitHub has newer changes; they are pulled on the next start or quit." } });
+				state.update({ newer: pushed === "behind" ? true : undefined, lastAuto: { at: new Date().toISOString(), status: pushed, message: pushed === "pushed" ? "Pushed after work ended." : "GitHub has newer changes from another computer. Use “GitHub: Sync now” to load them, or restart LearnHarness." } });
 				changed();
 			}
 		} catch (error) {

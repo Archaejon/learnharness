@@ -7,6 +7,8 @@ export interface PluginStatus extends RepoStatus {
 	autoSync?: boolean;
 	conflict?: { branch: string; remote: string; message: string; at: string } | null;
 	lastAuto?: { at: string; status: string; message: string } | null;
+	/** Another computer pushed changes this running app has not loaded. */
+	newer?: boolean;
 	/** False on apps without the host hold API: manual sync only. */
 	automaticAvailable?: boolean;
 }
@@ -214,13 +216,13 @@ export function mountSettings(ctx: PluginFrontendContext, container: HTMLElement
 export function activate(ctx: PluginFrontendContext, deps: Deps = { reload: () => window.location.reload() }): void {
 	// Sync now turns into "Sync conflict" while a conflict waits (automatic
 	// sync found it, or a dialog was closed); it then opens the conflict dialog.
-	let conflict: PluginStatus["conflict"] = null;
+	let conflict: PluginStatus["conflict"] = null, newer = false;
 	let unregisterSync: (() => void) | undefined;
 	function registerSync(): void {
 		unregisterSync?.();
 		const pending = conflict;
 		const offAction = ctx.registerAction({
-			id: "sync", name: pending ? "GitHub: Sync conflict" : "GitHub: Sync now", icon: pending ? ICONS.conflict : ICONS.sync,
+			id: "sync", name: pending ? "GitHub: Sync conflict" : newer ? "GitHub: Newer data, sync now" : "GitHub: Sync now", icon: pending ? ICONS.conflict : ICONS.sync,
 			run: async () => {
 				if (pending) return resolveConflict(ctx, { status: "conflict", changed: false, ...pending }, deps);
 				return present(ctx, await ctx.call<Outcome>("sync"), deps);
@@ -230,11 +232,11 @@ export function activate(ctx: PluginFrontendContext, deps: Deps = { reload: () =
 		unregisterSync = () => { offPlacement(); offAction(); };
 	}
 	async function refresh(): Promise<void> {
-		let next: PluginStatus["conflict"] = null;
-		try { next = (await ctx.call<PluginStatus>("status")).conflict ?? null; }
+		let next: PluginStatus["conflict"] = null, ahead = false;
+		try { const status = await ctx.call<PluginStatus>("status"); next = status.conflict ?? null; ahead = status.newer === true; }
 		catch { return; }
-		if (ctx.signal.aborted || (next?.remote ?? null) === (conflict?.remote ?? null)) return;
-		conflict = next;
+		if (ctx.signal.aborted || ((next?.remote ?? null) === (conflict?.remote ?? null) && ahead === newer)) return;
+		conflict = next; newer = ahead;
 		registerSync();
 	}
 	registerSync();

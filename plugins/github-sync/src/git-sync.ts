@@ -4,14 +4,31 @@ import * as os from "node:os";
 import path from "node:path";
 
 /** Entries GitHub Sync keeps in the learning-data .gitignore. */
-export const GITIGNORE_ENTRIES = [".tmp-*", "*.tmp-*", ".DS_Store", "plugins/*/node_modules/", "plugins/*/.sdk/"] as const;
+export const GITIGNORE_ENTRIES = [
+	".tmp-*", "*.tmp-*", ".DS_Store", "plugins/*/node_modules/", "plugins/*/.sdk/",
+	// Keys a plugin saves in its own data folder stay on this computer
+	// (Courses: speech and YouTube keys), as do caches it can fetch again.
+	"secrets.json", "*-secrets.json", "auth.json", "*-credentials.json", "tts-cache/", "/debug/",
+] as const;
+
+/** GitHub refuses any file over 100 MB, which would block every later push. */
+export const MAX_FILE_BYTES = 95 * 1024 * 1024;
 
 /** Append-only graph ledgers: when two machines both appended, keep both
  *  sides' lines instead of reporting a conflict. Node ids are random, link
  *  lines always follow the line that created their node, and chain
  *  assertions merge by (premises, conclusion), so line order across
  *  machines does not change what the graph means. */
-export const GITATTRIBUTES_ENTRIES = ["graph/*.jsonl merge=union"] as const;
+export const GITATTRIBUTES_ENTRIES = [
+	"graph/*.jsonl merge=union",
+	"core-plugin-data/courses/course-data/*.history.jsonl merge=union",
+	"core-plugin-data/*/usage.jsonl merge=union",
+	// Layout and display only, and rebuilt by the app: GitHub's copy wins
+	// instead of asking which computer's learning data to keep.
+	"graph/positions.json merge=lh-keep",
+	"graph/render-settings.json merge=lh-keep",
+	"graph/layers/*.json merge=lh-keep",
+] as const;
 
 /** Data format versions (the host's ctx.host.dataFormats). */
 export interface DataFormats { chat: number; graph: number; settings: number }
@@ -100,6 +117,7 @@ export function createGitSync(options: GitSyncOptions) {
 	const gitBin = options.git ?? "git";
 	const ignoreEntries = [...GITIGNORE_ENTRIES, ...(options.ignore ?? [])];
 	let running = false;
+	let identity: Promise<string[]> | undefined;
 	/** The running operation's signal; cleanup commands pass `cleanup`. */
 	let signal: AbortSignal | undefined;
 
@@ -167,9 +185,30 @@ export function createGitSync(options: GitSyncOptions) {
 	/** Stage everything and commit if anything changed. Returns whether it committed. */
 	async function commitLocal(message = `sync: ${host} ${stamp(now(), " ")}`): Promise<boolean> {
 		await git(["add", "-A"]);
+		await leaveOutLargeFiles();
 		if (await ok(["diff", "--cached", "--quiet"])) return false;
-		await git(["commit", "-q", "-m", message]);
+		await git([...(await author()), "commit", "-q", "--no-gpg-sign", "-m", message]);
 		return true;
+	}
+
+	/** A new computer often has no git name or email yet, and git then refuses
+	 *  to commit. Use a neutral identity there; a configured one is kept. */
+	function author(): Promise<string[]> {
+		return identity ??= ok(["var", "GIT_COMMITTER_IDENT"]).then(async known => {
+			if (known && (process.env.GIT_COMMITTER_EMAIL || await ok(["config", "user.email"]))) return [];
+			return ["-c", "user.name=LearnHarness", "-c", "user.email=learnharness@localhost"];
+		});
+	}
+
+	/** Unstage files GitHub would refuse, on this computer only. */
+	async function leaveOutLargeFiles(): Promise<void> {
+		const staged = (await git(["diff", "--cached", "--name-only", "-z", "--diff-filter=AM"])).stdout.split("\0").filter(Boolean);
+		const large = staged.filter(file => { try { return fs.lstatSync(path.join(directory, file)).size > MAX_FILE_BYTES; } catch { return false; } });
+		if (!large.length) return;
+		const gitDir = path.resolve(directory, await out(["rev-parse", "--git-dir"]));
+		for (const file of large) await git((await head()) ? ["reset", "-q", "--", file] : ["rm", "-q", "--cached", "--", file]);
+		ensureLines(path.join(gitDir, "info", "exclude"), large.map(file => `/${file.replace(/([\\*?[\]])/g, "\\$1")}`));
+		console.warn(`[github-sync] too large for GitHub, kept on this computer only: ${large.join(", ")}`);
 	}
 
 	/** Rebase onto origin/<branch>. Aborts and reports a conflict instead of leaving a half-done rebase. */
@@ -182,7 +221,7 @@ export function createGitSync(options: GitSyncOptions) {
 			return { changed: true };
 		}
 		try {
-			await git(["rebase", "-q", remote]);
+			await git([...(await author()), "-c", "commit.gpgSign=false", "rebase", "-q", remote]);
 		} catch (error) {
 			const conflict = await rebaseInProgress().catch(() => false);
 			await git(["rebase", "--abort"], directory, "cleanup").catch(() => undefined);
@@ -277,6 +316,10 @@ export function createGitSync(options: GitSyncOptions) {
 		ensureLines(path.join(directory, ".gitattributes"), GITATTRIBUTES_ENTRIES);
 		const gitDir = path.resolve(directory, await out(["rev-parse", "--git-dir"]));
 		ensureLines(path.join(gitDir, "info", "attributes"), GITATTRIBUTES_ENTRIES);
+		// During a rebase git's "ours" is GitHub's side; a driver that does
+		// nothing and succeeds therefore keeps GitHub's copy.
+		await git(["config", "merge.lh-keep.name", "keep GitHub's copy"]);
+		await git(["config", "merge.lh-keep.driver", "true"]);
 	}
 
 	async function remoteBranches(url: string): Promise<{ heads: string[]; defaultBranch?: string }> {

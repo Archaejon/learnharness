@@ -282,13 +282,14 @@ describe("desktop packaging policy", () => {
 		]);
 		assert.equal(config.linux.syncDesktopName, true);
 		assert.equal(config.publish[0].releaseType, "draft");
+		assert.deepEqual([config.publish[0].owner, config.publish[0].repo], ["Archaejon", "learnharness"], "a fork build must never update from the original project");
 	});
 
 	it("deb has public maintainer metadata and a matching desktop identity", () => {
 		const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 		assert.equal(pkg.author.name, "Amos Blomqvist");
 		assert.equal(pkg.author.email, "255718537+amosblomqvist@users.noreply.github.com");
-		assert.equal(pkg.homepage, "https://github.com/amosblomqvist/learnharness");
+		assert.equal(pkg.homepage, "https://github.com/Archaejon/learnharness");
 		assert.equal(pkg.desktopName, "learnharness.desktop");
 	});
 });

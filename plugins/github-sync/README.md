@@ -85,23 +85,15 @@ repository standing in for GitHub.
 - Non-interactive access to the repository: an SSH key loaded in your agent, or an HTTPS
   credential helper. The plugin disables terminal prompts, so a missing credential fails
   with git's error instead of waiting.
-- A git identity (`git config --global user.name` / `user.email`) for commits.
+- No git name or email is needed; a neutral one is used if none is configured.
 - A **private** GitHub repository is strongly recommended: the learning-data folder holds
-  your chats and learning records. API keys are stored outside this folder (in the app's
-  `auth.json`), so they are not uploaded.
+  your chats and learning records. Provider keys are stored outside this folder. Keys that
+  plugins save inside it (`secrets.json`, `*-secrets.json`) and the speech cache are left out,
+  so you enter those once per computer.
 
 ## Install
 
-GitHub Sync is a built Community package. With dependencies set up (see
-[Development](#development)):
-
-```sh
-npm run build
-```
-
-Copy the **contents** of `dist/` into `<plugins directory>/github-sync/dist/`. Open
-**Settings → Community plugins** to find the plugins directory, then press refresh and
-enable **GitHub Sync**.
+GitHub Sync is built into this fork. It does nothing until you set it up.
 
 ## Set up
 
@@ -114,7 +106,7 @@ state. If the folder is not a repository yet:
 
 With an **empty** GitHub repository, the plugin runs `git init -b main`, adds a
 `.gitignore` (temporary files, `.DS_Store`, plugin `node_modules/` and `.sdk/`, and this
-plugin's per-machine `plugins/github-sync/data/local.json`) and a `.gitattributes`
+plugin's per-machine `core-plugin-data/github-sync/local.json`) and a `.gitattributes`
 (union merge for `graph/*.jsonl`), commits and pushes. Folders set up by an earlier
 version get the new entries on their next sync.
 
@@ -138,7 +130,8 @@ in a source checkout) is treated as not set up; initializing creates its own rep
 - On LearnHarness versions without the host hold API, only the manual actions work and
   the window reloads after a pull.
 - A pull that updates GitHub Sync's own code loads the new code on the next start.
-- The plugin syncs the entire learning-data folder; it does not choose individual files.
+- The plugin syncs the entire learning-data folder except the keys and caches above. Files over 95 MB stay on the computer they are on, because GitHub refuses them.
+- While the app is open it saves every 3 minutes and checks for newer data, but never loads it under a running app: the sidebar action then reads **GitHub: Newer data, sync now**.
 - It does not install git or manage SSH keys or credentials.
 
 ## Development
