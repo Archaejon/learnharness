@@ -7,6 +7,16 @@ import { createLocalState, type LocalStateStore } from "./local-state.ts";
 export const HOLD_REASON = "GitHub Sync is syncing";
 export const BUSY_MESSAGE = "LearnHarness is busy. Try again when the current lesson or extraction finishes.";
 
+/** Why a manual operation was refused: what is running and where to see it. */
+export function busyMessage(host: PluginHostControl): string {
+	// Absent on apps older than this host call.
+	if (typeof (host as Partial<PluginHostControl>).runningWork !== "function") return BUSY_MESSAGE;
+	const work = host.runningWork();
+	if (!work) return "LearnHarness is already syncing. Try again in a moment.";
+	return `LearnHarness is still working: ${work.summary}. Try again when that finishes.`
+		+ (work.listed ? " Background agents, at the bottom of the left sidebar, shows the background work and lets you stop it." : "");
+}
+
 /** How often a running app looks for unsaved-to-GitHub changes (card reviews
  *  and edits end no "work") and for newer data from another computer. */
 export const CHECK_EVERY_MS = 3 * 60_000;
@@ -88,7 +98,7 @@ export function activate(ctx: PluginBackendContext): void {
 			return result.changed ? { ...result, after: "reload" } : result;
 		}
 		const hold = host.acquireHold({ reason: HOLD_REASON });
-		if (!hold) throw new GitError(BUSY_MESSAGE);
+		if (!hold) throw new GitError(busyMessage(host));
 		let keep = false;
 		try {
 			const result = await work(hold.signal);

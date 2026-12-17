@@ -153,6 +153,42 @@ export function runningWork(): HostWorkEntry[] {
 		.sort((a, b) => a.startedAt - b.startedAt);
 }
 
+const WORK_NAMES: Record<string, [one: string, many: string]> = {
+	turn: ["a lesson reply", "lesson replies"],
+	"side-chat": ["a side chat reply", "side chat replies"],
+	compaction: ["a conversation summary", "conversation summaries"],
+	extraction: ["a knowledge extraction", "knowledge extractions"],
+	"job pdf": ["a PDF reader", "PDF readers"],
+	"job research": ["a researcher", "researchers"],
+	"job demo": ["a demo builder", "demo builders"],
+	"job visual": ["a figure maker", "figure makers"],
+	job: ["a background agent", "background agents"],
+	plugin: ["a plugin task", "plugin tasks"],
+};
+
+/** Running work in plain words ("3 PDF readers and a lesson reply"), or null
+ *  when idle. `listed`: some of it has a row under Background agents in the
+ *  sidebar, where the learner can end it. */
+export function describeRunningWork(): { summary: string; listed: boolean } | null {
+	const work = runningWork();
+	if (!work.length) return null;
+	const groups = new Map<string, Set<string>>();
+	for (const [index, { kind, label }] of work.entries()) {
+		let name: string = kind.startsWith("plugin-") ? "plugin" : kind;
+		// Job labels start with the job's kind (subagents/runner.ts).
+		if (kind === "job" && `job ${label.split(" ")[0]}` in WORK_NAMES) name = `job ${label.split(" ")[0]}`;
+		// A turn's preparation lease overlaps the turn's own: one reply.
+		const id = kind === "turn" ? label.replace(/ \(preparing\)$/, "") : String(index);
+		groups.set(name, (groups.get(name) ?? new Set()).add(id));
+	}
+	const parts = [...groups].map(([name, ids]) => ids.size === 1 ? WORK_NAMES[name]![0] : `${ids.size} ${WORK_NAMES[name]![1]}`);
+	const last = parts.pop()!;
+	return {
+		summary: parts.length ? `${parts.join(", ")} and ${last}` : last,
+		listed: work.some(({ kind }) => kind === "job" || kind === "extraction"),
+	};
+}
+
 export function isHostIdle(): boolean {
 	return state().work.size === 0;
 }

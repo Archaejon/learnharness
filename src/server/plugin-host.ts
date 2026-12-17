@@ -15,7 +15,7 @@ import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
 import { safePluginDataDirectory } from "../store/plugin-data-paths.ts";
-import { acquireHold as acquireHostHold, onHostIdle, releaseHoldsOf } from "../core/host-hold.ts";
+import { acquireHold as acquireHostHold, describeRunningWork, onHostIdle, releaseHoldsOf } from "../core/host-hold.ts";
 import { CURRENT_DATA_FORMATS } from "../core/data-format.ts";
 import { assertDataWritable } from "../store/atomic-write.ts";
 
@@ -428,6 +428,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 							const signal = AbortSignal.any([hold.signal, activation.controller.signal]);
 							return { signal, release: () => hold.release() };
 						},
+						runningWork() { requireLive(); return describeRunningWork(); },
 						onIdle(listener) {
 							requireLive();
 							if (typeof listener !== "function") throw new Error("Invalid idle listener");

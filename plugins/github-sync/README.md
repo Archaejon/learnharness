@@ -19,7 +19,7 @@ The plugin adds three sidebar actions:
 Commits are named `sync: <hostname> YYYY-MM-DD HH:MM`. Only one operation runs at a time.
 
 **Changes pause while it syncs.** Each action waits for nothing to be running: if a
-lesson, job or extraction is in progress, it says LearnHarness is busy. While it syncs,
+lesson, job or extraction is in progress, it says what is still running. While it syncs,
 the app shows a banner ("GitHub Sync is syncing") with **Cancel**, and changes in the app
 are refused until it finishes; reading keeps working.
 

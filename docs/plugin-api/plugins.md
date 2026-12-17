@@ -1425,6 +1425,10 @@ export interface PluginHostControl {
     acquireHold(options: {
         reason: string;
     }): PluginHostHold | null;
+    runningWork(): {
+        summary: string;
+        listed: boolean;
+    } | null;
     onIdle(listener: () => void): () => void;
     requestRestart(): Promise<{
         restarted: boolean;
@@ -1439,6 +1443,9 @@ export interface PluginHostControl {
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [acquireHold](#pluginhostcontrol-acquirehold)
+- [runningWork](#pluginhostcontrol-runningwork)
+- [runningWork.summary](#pluginhostcontrol-runningworksummary)
+- [runningWork.listed](#pluginhostcontrol-runningworklisted)
 - [onIdle](#pluginhostcontrol-onidle)
 - [requestRestart](#pluginhostcontrol-requestrestart)
 - [dataFormats](#pluginhostcontrol-dataformats)
@@ -1460,6 +1467,34 @@ acquireHold(options: {
 | `options` | `{         reason: string;     }` |
 
 **Returns:** `PluginHostHold \| null`.
+
+### PluginHostControl runningWork
+
+What is running now, in plain words for a message to the user (for
+example "3 PDF readers and a lesson reply"), or null when nothing is.
+`listed` is true when some of it appears under Background agents in the
+sidebar, where the user can end it.
+
+```ts
+runningWork(): {
+    summary: string;
+    listed: boolean;
+} | null;
+```
+
+**Returns:** `{         summary: string;         listed: boolean;     } \| null`.
+
+### PluginHostControl runningWork.summary
+
+```ts
+summary: string;
+```
+
+### PluginHostControl runningWork.listed
+
+```ts
+listed: boolean;
+```
 
 ### PluginHostControl onIdle
 

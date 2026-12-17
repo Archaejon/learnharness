@@ -257,3 +257,29 @@ describe("data format stamp", () => {
 		assert.deepEqual(newerDataFormats({}), []);
 	});
 });
+
+describe("describeRunningWork", () => {
+	const { beginWork, describeRunningWork, resetHostHoldForTests } = hold;
+	afterEach(() => resetHostHoldForTests());
+
+	it("names, counts and groups the work; null when idle", () => {
+		assert.equal(describeRunningWork(), null);
+		const leases = [1, 2, 3].map((n) => beginWork("job", `pdf job-${n}`));
+		assert.deepEqual(describeRunningWork(), { summary: "3 PDF readers", listed: true });
+		// Preparation and the turn itself are one reply.
+		leases.push(beginWork("turn", "c1 (preparing)"), beginWork("turn", "c1"));
+		assert.deepEqual(describeRunningWork(), { summary: "3 PDF readers and a lesson reply", listed: true });
+		leases.push(beginWork("plugin-worker", "design-course-v1"));
+		assert.equal(describeRunningWork()!.summary, "3 PDF readers, a lesson reply and a plugin task");
+		for (const lease of leases) lease.end();
+		assert.equal(describeRunningWork(), null);
+	});
+
+	it("says when nothing is listed in the sidebar, and survives unknown job kinds", () => {
+		const turn = beginWork("turn", "c1");
+		assert.deepEqual(describeRunningWork(), { summary: "a lesson reply", listed: false });
+		turn.end();
+		beginWork("job", "other j1");
+		assert.equal(describeRunningWork()!.summary, "a background agent");
+	});
+});

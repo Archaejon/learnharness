@@ -12,7 +12,7 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import type { PluginBackendContext, PluginHostControl, PluginLifecycleContext } from "learnharness-plugin-api";
 import { createGitSync, GITATTRIBUTES_ENTRIES, type DataFormats } from "../src/git-sync.ts";
-import { activate, automatic, BUSY_MESSAGE, HOLD_REASON, type Outcome } from "../src/backend.ts";
+import { activate, automatic, BUSY_MESSAGE, busyMessage, HOLD_REASON, type Outcome } from "../src/backend.ts";
 import { createLocalState } from "../src/local-state.ts";
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "github-sync-auto-"));
@@ -205,6 +205,7 @@ interface FakeHost extends PluginHostControl { holds: { released: boolean }[]; r
 function fakeHost(restart: { restarted: boolean; reason?: "unavailable" } = { restarted: true }): FakeHost {
 	const host: FakeHost = {
 		holds: [], restarts: 0, busy: false, dataFormats: FORMATS,
+		runningWork: () => host.busy ? { summary: "a lesson reply", listed: false } : null,
 		acquireHold(options) {
 			assert.equal(options.reason, HOLD_REASON);
 			if (host.busy || host.holds.some(h => !h.released)) return null;
@@ -237,12 +238,23 @@ test("manual operations take the hold and refuse while the app is busy", async (
 	const host = fakeHost();
 	const plugin = activated(b, host);
 	host.busy = true;
-	await assert.rejects(plugin.call("sync"), new RegExp(BUSY_MESSAGE));
+	await assert.rejects(plugin.call("sync"), /still working: a lesson reply/);
 	host.busy = false;
 	const result = await plugin.call("sync");
 	assert.equal(result.status, "done");
 	assert.equal(result.after, undefined);
 	assert.deepEqual(host.holds, [{ released: true }]);
+});
+
+test("the refusal names the running work and where to stop it", () => {
+	const host = (work: unknown) => ({ runningWork: () => work }) as Parameters<typeof busyMessage>[0];
+	assert.match(busyMessage(host({ summary: "3 PDF readers", listed: true })), /still working: 3 PDF readers\..*Background agents/);
+	const reply = busyMessage(host({ summary: "a lesson reply", listed: false }));
+	assert.match(reply, /a lesson reply/);
+	assert.doesNotMatch(reply, /Background agents/);
+	assert.match(busyMessage(host(null)), /already syncing/);
+	// An app without runningWork still explains itself.
+	assert.equal(busyMessage({} as Parameters<typeof busyMessage>[0]), BUSY_MESSAGE);
 });
 
 test("a pull that changed files asks for a restart and keeps the hold", async () => {

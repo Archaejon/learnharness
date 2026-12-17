@@ -230,6 +230,11 @@ export interface PluginHostControl {
 	 * another hold is active; try again later (onIdle tells you when). `reason`
 	 * is shown in the banner and in refusals, e.g. "GitHub Sync is syncing". */
 	acquireHold(options: { reason: string }): PluginHostHold | null;
+	/** What is running now, in plain words for a message to the user (for
+	 * example "3 PDF readers and a lesson reply"), or null when nothing is.
+	 * `listed` is true when some of it appears under Background agents in the
+	 * sidebar, where the user can end it. */
+	runningWork(): { summary: string; listed: boolean } | null;
 	/** Called when the host goes from busy to idle: the last running turn, job,
 	 * extraction or other work ended and nothing started for a few seconds.
 	 * Not called when a hold is released. Removed on deactivation. */
