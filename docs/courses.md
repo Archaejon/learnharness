@@ -1,6 +1,6 @@
 # Courses
 
-**Status:** fork feature (branch `george/curriculum`). A Core plugin (`plugins/courses/`, ID `courses`) plus three small additive host API changes. Design decisions were made with the owner on 2026-12-02; this document records them and how the feature uses the host.
+**Status:** fork feature. A Core plugin (`plugins/courses/`, ID `courses`) plus three small additive host API changes. Design decisions were made with the owner on 2026-12-02; this document records them and how the feature uses the host.
 
 ## What it adds
 

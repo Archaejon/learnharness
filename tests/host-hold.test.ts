@@ -106,7 +106,10 @@ describe("work registry and hold", () => {
 
 	it("abortAllWork stops waiting when its signal aborts", async () => {
 		const stuck = hold.beginWork("compaction", "stuck");
+		// AbortSignal.timeout does not keep the process alive by itself.
+		const alive = setTimeout(() => {}, 5000);
 		await hold.abortAllWork(AbortSignal.timeout(20));
+		clearTimeout(alive);
 		assert.equal(hold.isHostIdle(), false);
 		stuck.end();
 	});

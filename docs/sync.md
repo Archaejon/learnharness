@@ -6,13 +6,14 @@ Keep the same courses, sessions, reviews and knowledge graph on two computers, t
 
 1. Create an empty private repository on GitHub, for example `learning-data`.
 2. Make sure `git` works with your GitHub account. The simplest way is the GitHub CLI: `gh auth login`, then `gh auth setup-git`.
-3. In LearnHarness, open **Settings → GitHub Sync**, paste the repository URL (`https://github.com/<you>/learning-data.git`) and press **Initialize**.
+3. In LearnHarness, open **Settings → Core plugins** and switch on **GitHub Sync**.
+4. Open **Settings → GitHub Sync**, paste the repository URL (`https://github.com/<you>/learning-data.git`) and press **Initialize**.
 
 ## Second computer
 
 1. Install `git` and `gh`, then run `gh auth login` and `gh auth setup-git`.
 2. Install the same version of LearnHarness and open it.
-3. Open **Settings → GitHub Sync**, paste the same URL, press **Initialize**, then choose **Use GitHub's data**.
+3. Switch on **GitHub Sync** in **Settings → Core plugins**. Open **Settings → GitHub Sync**, paste the same URL, press **Initialize**, then choose **Use GitHub's data**.
 4. Sign in to your AI provider, and enter any speech or YouTube keys. Keys are never synced.
 
 ## Every day

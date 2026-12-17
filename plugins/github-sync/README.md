@@ -93,7 +93,7 @@ repository standing in for GitHub.
 
 ## Install
 
-GitHub Sync is built into this fork. It does nothing until you set it up.
+GitHub Sync is built into this fork. Switch it on in **Settings → Core plugins**; it does nothing until you set it up.
 
 ## Set up
 

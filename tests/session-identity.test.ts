@@ -67,7 +67,7 @@ async function closed<T>(run: () => Promise<T>): Promise<T> {
 
 describe("native app and conversation identity", { concurrency: false }, () => {
 	it("shares one deeply frozen metadata-derived identity, without mutable conversation state", () => {
-		assert.deepEqual(APP_IDENTITY, { userAgent: { custom: `learnharness/${metadata.version}` }, attribution: { name: metadata.name, url: metadata.homepage } });
+		assert.deepEqual(APP_IDENTITY, { userAgent: { custom: `learnharness/${metadata.version}` }, attribution: { name: metadata.name, url: "https://github.com/amosblomqvist/learnharness" } });
 		for (const value of [APP_IDENTITY, APP_IDENTITY.userAgent, APP_IDENTITY.attribution]) assert.ok(Object.isFrozen(value));
 		assert.ok(!Object.hasOwn(APP_IDENTITY, "sessionId"));
 	});
@@ -132,7 +132,7 @@ describe("native app and conversation identity", { concurrency: false }, () => {
 				} else {
 					assert.equal(new URL(request.url).origin, "https://openrouter.ai");
 					assert.equal(request.headers.get("x-openrouter-title"), metadata.name);
-					assert.equal(request.headers.get("http-referer"), metadata.homepage);
+					assert.equal(request.headers.get("http-referer"), "https://github.com/amosblomqvist/learnharness");
 					assert.equal(request.headers.get("x-session-id"), "chat_wire_exact");
 				}
 			}
